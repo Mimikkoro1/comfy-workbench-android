@@ -38,7 +38,7 @@ class FixtureInferenceTest {
         assertEquals("confidence", "medium", spec.optString("confidence"))
         assertTrue("enabled", spec.optBoolean("enabled"))
         assertEquals("label", "提示词", spec.optString("label"))
-        assertEquals("max_chars", 2000, spec.optInt("max_chars"))
+        assertEquals("max_chars", 12000, spec.optInt("max_chars"))
         assertEquals("default", def, spec.optString("default"))
     }
 
@@ -93,6 +93,14 @@ class FixtureInferenceTest {
         )
     }
 
+    @Test
+    fun maxCharsFloorsOldDefinitionsTo12000() {
+        // r62：旧定义里存着 2000 也要抬到 12000；更大的自定义值保留
+        assertEquals(12000, Specs.maxChars(JSONObject().put("max_chars", 2000)))
+        assertEquals(12000, Specs.maxChars(JSONObject()))
+        assertEquals(20000, Specs.maxChars(JSONObject().put("max_chars", 20000)))
+    }
+
     // ---------- §3.2 kr2turbo_i2i ----------
 
     @Test
@@ -143,7 +151,7 @@ class FixtureInferenceTest {
         assertEquals("current_value", 0.55, denoise.optDouble("current_value"), 0.0)
         assertEquals("confidence", "low", denoise.optString("confidence"))
         assertFalse("enabled", denoise.optBoolean("enabled"))
-        assertEquals("label", "2 — image to image · denoise", denoise.optString("label"))
+        assertEquals("label", "denoise", denoise.optString("label"))
     }
 
     // ---------- §3.3 wan22_i2v_4step ----------
@@ -387,8 +395,8 @@ class FixtureInferenceTest {
     fun qwen21EditEnabledTable() {
         val all = infer("qwen21_edit.workflow.json")
         assertEquals("候选总数", 22, all.size)
-        // r44：8 采样器 4 字段默认勾选，7→11
-        assertEquals("enabled 数", 11, enabledCount(all))
+        // r44：8 采样器 4 字段默认勾选，7→11；r62：正向 prompt 按连线判 POSITIVE，短文本也默认勾选 → 12
+        assertEquals("enabled 数", 12, enabledCount(all))
         val m = specMap(all)
         assertModel(m.getValue("1|unet_name").spec, "UNETLoader", "扩散模型", "qwen_image_2.1_bf16.safetensors")
         assertModel(m.getValue("2|clip_name").spec, "CLIPLoader", "文本编码器", "qwen3vl_8b_int8_convrot.safetensors")
@@ -414,7 +422,6 @@ class FixtureInferenceTest {
                 "6|upscale_method" to "text",
                 "6|megapixels" to "int",
                 "6|resolution_steps" to "int",
-                "7|prompt" to "text",
                 "7|resolution" to "int",
                 "8|denoise" to "int",
                 "10|filename_prefix" to "text",
@@ -424,15 +431,15 @@ class FixtureInferenceTest {
     }
 
     @Test
-    fun qwen21EditShortPromptStaysLow() {
-        // 现状锁定：占位 prompt「change background」17 字符 ≤ 20，触发「短文本不当提示词」→
-        // low text、默认不勾。用户需在导入界面手动勾选；勾选后 r14fix3 的渲染逻辑会把它当主提示词。
+    fun qwen21EditShortPromptByWire() {
+        // r62：该 fixture 的 KSampler.positive<-7、negative<-7，按「两边都追到 → POSITIVE」，
+        // prompt 是连线上的正向提示词：即使「change background」17 字符 ≤ 20 也按 prompt_pool 处理、默认勾选。
         val m = specMap(infer("qwen21_edit.workflow.json"))
         val prompt = m.getValue("7|prompt").spec
-        assertEquals("type", "text", prompt.optString("type"))
-        assertEquals("confidence", "low", prompt.optString("confidence"))
-        assertFalse("enabled", prompt.optBoolean("enabled"))
-        assertEquals("label", "编辑指令 · prompt", prompt.optString("label"))
+        assertEquals("type", "prompt_pool", prompt.optString("type"))
+        assertEquals("confidence", "medium", prompt.optString("confidence"))
+        assertTrue("enabled", prompt.optBoolean("enabled"))
+        assertEquals("label", "提示词", prompt.optString("label"))
         assertEquals("default", "change background", prompt.optString("default"))
     }
 

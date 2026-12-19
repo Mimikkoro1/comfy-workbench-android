@@ -418,7 +418,7 @@ class LoraToggleTest {
     @Test
     fun loraMixInferenceTable() {
         val all = inferSpecs(loraMix())
-        assertEquals("候选总数", 29, all.size)
+        assertEquals("候选总数", 28, all.size)
         // r44：采样器 4 字段默认勾选，10→14
         assertEquals("enabled 数", 14, all.count { it.spec.optBoolean("enabled") })
         val m = specMap(all)
@@ -441,10 +441,8 @@ class LoraToggleTest {
         assertEquals("3|strength_model int（JSON 整数）", "int", s3.optString("type"))
         assertEquals("7|lora_strength float", "float", m.getValue("7|lora_strength").spec.optString("type"))
         assertFalse("6|strength_model 连线不暴露", m.containsKey("6|strength_model"))
-        // 现状锁定：Power Lora Loader 的 ➕ Add Lora 空串 → low text；dict 输入不产生候选
-        val plus = m.getValue("5|➕ Add Lora").spec
-        assertEquals("text", plus.optString("type"))
-        assertFalse("low", plus.optBoolean("enabled"))
+        // r59 E：Power Lora Loader 的 ➕ Add Lora 空串不再生成 text spec；dict 输入本来就不产生候选
+        assertFalse(m.containsKey("5|➕ Add Lora"))
         assertFalse(m.containsKey("5|lora_1"))
         assertFalse(m.containsKey("5|lora_2"))
         // 现状锁定：CR LoRA Stack 字段全部低置信
@@ -512,5 +510,167 @@ class LoraToggleTest {
             out.optJSONObject("kwb_lora_strength")!!.optDouble("2|strength_model"),
             0.0,
         )
+    }
+
+    // ---------- r59 A. resolveLoraFile 优先级 ----------
+
+    @Test
+    fun resolveLoraFilePriority() {
+        val entries = loraMixEntries()
+        var m = resolveLoraFile(entries, null, null)
+        assertEquals("工作流原值", "multi_d.safetensors", m.getValue("5:lora_1"))
+        assertEquals("style_a.safetensors", m.getValue("2"))
+        assertEquals("只含 entries 的 key", entries.size, m.size)
+
+        m = resolveLoraFile(
+            entries,
+            JSONObject("""{"kwb_lora_file":{"5:lora_1":"new_d.safetensors","99":"x.safetensors"}}"""),
+            null,
+        )
+        assertEquals("saved 优先", "new_d.safetensors", m.getValue("5:lora_1"))
+        assertFalse("过期 key 丢掉", m.containsKey("99"))
+
+        m = resolveLoraFile(entries, null, JSONObject("""{"kwb_lora_file":{"2":"def_a.safetensors"}}"""))
+        assertEquals("def 次之", "def_a.safetensors", m.getValue("2"))
+        assertEquals("def 没有的 key 走原值", "multi_d.safetensors", m.getValue("5:lora_1"))
+
+        m = resolveLoraFile(
+            entries,
+            JSONObject("""{"kwb_lora_file":{"2":"saved_a.safetensors"}}"""),
+            JSONObject("""{"kwb_lora_file":{"2":"def_a.safetensors"}}"""),
+        )
+        assertEquals("saved 高于 def", "saved_a.safetensors", m.getValue("2"))
+    }
+
+    // ---------- r59 A. applyLoraStates 写文件名 ----------
+
+    @Test
+    fun applyLoraStatesWritesFiles() {
+        // Power 槽写 slot.lora
+        var wf = loraMix()
+        var n = applyLoraStates(wf, null, null, JSONObject("""{"5:lora_1":"new_d.safetensors"}"""))
+        assertEquals(1, n)
+        assertEquals("new_d.safetensors", wf.getJSONObject("5").getJSONObject("inputs").getJSONObject("lora_1").optString("lora"))
+
+        // 单加载器写 lora_name
+        wf = loraMix()
+        n = applyLoraStates(wf, null, null, JSONObject("""{"2":"new_style.safetensors"}"""))
+        assertEquals(1, n)
+        assertEquals("new_style.safetensors", wf.getJSONObject("2").getJSONObject("inputs").optString("lora_name"))
+
+        // 空 / None / 非 String 不写
+        wf = loraMix()
+        n = applyLoraStates(wf, null, null, JSONObject("""{"5:lora_1":"","5:lora_2":"None","2":123}"""))
+        assertEquals(0, n)
+        assertEquals("multi_d.safetensors", wf.getJSONObject("5").getJSONObject("inputs").getJSONObject("lora_1").optString("lora"))
+        assertEquals("multi_e.safetensors", wf.getJSONObject("5").getJSONObject("inputs").getJSONObject("lora_2").optString("lora"))
+        assertEquals("style_a.safetensors", wf.getJSONObject("2").getJSONObject("inputs").optString("lora_name"))
+
+        // files = null → 行为不变
+        wf = loraMix()
+        n = applyLoraStates(wf, null, null)
+        assertEquals(0, n)
+        assertEquals("multi_d.safetensors", wf.getJSONObject("5").getJSONObject("inputs").getJSONObject("lora_1").optString("lora"))
+
+        // 单加载器文件字段是连线数组 → 永不覆盖
+        val linked = JSONObject(
+            """{"9":{"class_type":"LoraLoader","inputs":{"lora_name":["1",0],"strength_model":1.0}}}""",
+        )
+        n = applyLoraStates(linked, null, null, JSONObject("""{"9":"x.safetensors"}"""))
+        assertEquals(0, n)
+        assertTrue("连线不变", linked.getJSONObject("9").getJSONObject("inputs").opt("lora_name") is org.json.JSONArray)
+    }
+
+    // ---------- r59 A. added 槽注入 ----------
+
+    @Test
+    fun applyLoraStatesInjectsAdded() {
+        fun added(vararg keys: String) = org.json.JSONArray().apply { keys.forEach { put(it) } }
+
+        // 节点 5 已有 lora_1 / lora_2（lora_2 带 strengthTwo）→ 新槽 lora_3 注入并带 strengthTwo
+        var wf = loraMix()
+        var n = applyLoraStates(
+            wf,
+            JSONObject("""{"5:lora_3":false}"""),
+            JSONObject("""{"5:lora_3|strength":0.8}"""),
+            JSONObject("""{"5:lora_3":"new_x.safetensors"}"""),
+            added("5:lora_3"),
+        )
+        var inputs = wf.getJSONObject("5").getJSONObject("inputs")
+        var slot = inputs.getJSONObject("lora_3")
+        assertEquals("new_x.safetensors", slot.optString("lora"))
+        assertFalse("states 关 → on=false", slot.optBoolean("on"))
+        assertEquals("关了不写强度，留注入默认 1", 1.0, slot.optDouble("strength"), 0.0)
+        assertEquals("已有槽带 strengthTwo → 新槽也带默认 1", 1, slot.optInt("strengthTwo"))
+        assertEquals("只写 on / 文件（关了不写强度）", 2, n)
+        // 开 → 强度写入
+        wf = loraMix()
+        n = applyLoraStates(
+            wf,
+            JSONObject("""{"5:lora_3":true}"""),
+            JSONObject("""{"5:lora_3|strength":0.8}"""),
+            JSONObject("""{"5:lora_3":"new_x.safetensors"}"""),
+            added("5:lora_3"),
+        )
+        slot = wf.getJSONObject("5").getJSONObject("inputs").getJSONObject("lora_3")
+        assertTrue("开 → on=true", slot.optBoolean("on"))
+        assertEquals(0.8, slot.optDouble("strength"), 0.0)
+        assertEquals("on / strength / 文件", 3, n)
+        // 不碰 ➕ Add Lora / 头部件 / model / clip 连线
+        assertEquals("", inputs.optString("➕ Add Lora"))
+        assertTrue(inputs.getJSONObject("PowerLoraLoaderHeaderWidget").has("type"))
+        assertTrue(inputs.optJSONArray("model") is org.json.JSONArray)
+        assertTrue(inputs.optJSONArray("clip") is org.json.JSONArray)
+
+        // 没选文件的 added 槽跳过、不注入（key 在 wf 里找不到 → 不写）
+        wf = loraMix()
+        n = applyLoraStates(wf, JSONObject("""{"5:lora_3":false}"""), null, null, added("5:lora_3"))
+        assertEquals(0, n)
+        assertFalse(wf.getJSONObject("5").getJSONObject("inputs").has("lora_3"))
+
+        // 同名槽已存在 → 不注入不覆盖（files 路径照常写现有槽）
+        wf = loraMix()
+        n = applyLoraStates(
+            wf,
+            null,
+            null,
+            JSONObject("""{"5:lora_1":"over.safetensors"}"""),
+            added("5:lora_1"),
+        )
+        assertEquals(1, n)
+        assertEquals("over.safetensors", wf.getJSONObject("5").getJSONObject("inputs").getJSONObject("lora_1").optString("lora"))
+    }
+
+    // ---------- r59 A. nextLoraSlot / synthesizedLoraEntries ----------
+
+    @Test
+    fun nextLoraSlotNames() {
+        assertEquals("已有 lora_1/lora_2 → lora_3", "lora_3", nextLoraSlot(loraMix(), "5", emptyList()))
+        assertEquals("added 键一起算", "lora_4", nextLoraSlot(loraMix(), "5", listOf("5:lora_3")))
+        assertEquals("没有槽从 1 起", "lora_1", nextLoraSlot(loraMix(), "2", emptyList()))
+        assertNull("节点不存在", nextLoraSlot(loraMix(), "99", emptyList()))
+    }
+
+    @Test
+    fun synthesizedEntriesBasics() {
+        val es = synthesizedLoraEntries(loraMix(), listOf("5:lora_3", "99:lora_1", "5:lora_1", "junk"))
+        assertEquals("无效 key 跳过", listOf("5:lora_3"), es.map { it.key })
+        val e = es[0]
+        assertEquals("5", e.nodeId)
+        assertEquals("lora_3", e.slot)
+        assertEquals("Power Lora Loader (rgthree)", e.classType)
+        assertNull("Power 槽无 fileField", e.fileField)
+        assertEquals("文件名空（等用户选）", "", e.fileName)
+        assertEquals("同节点已有 strengthTwo", listOf("strength", "strengthTwo"), e.strengthFields)
+        assertEquals(1.0, e.strengthDefaults["strength"]!!, 0.0)
+        assertEquals(1.0, e.strengthDefaults["strengthTwo"]!!, 0.0)
+        assertTrue("默认开", e.defaultOn)
+
+        // 同节点没有 strengthTwo → 只 strength
+        val es2 = synthesizedLoraEntries(loraMix(), listOf("3:lora_1"))
+        assertEquals(listOf("strength"), es2[0].strengthFields)
+
+        assertTrue("wf 传 null 返回空", synthesizedLoraEntries(null, listOf("5:lora_3")).isEmpty())
+        assertTrue(synthesizedLoraEntries(loraMix(), emptyList()).isEmpty())
     }
 }

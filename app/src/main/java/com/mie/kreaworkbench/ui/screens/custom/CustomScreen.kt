@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,6 +167,9 @@ fun CustomScreen(
     // 「用于图生图」：pending 往往比 currentWorkflow 先到。id 还没对上时不消费，
     // 否则紧接着的 bind() 会把刚填的参考图清掉。对上之后先 bind 再填。
     LaunchedEffect(workflowId, pendingPath, pendingWorkflowId) {
+        // r61：空白 id 不 bind（与 ModelsScreen 对齐）——currentWorkflow 被清空的瞬间
+        // TabPager 会换成空状态，重组时序上可能先进来一次空白值
+        if (workflowId.isBlank()) return@LaunchedEffect
         val path = pendingPath
         if (!path.isNullOrBlank() && workflowId == pendingWorkflowId) {
             vm.bind(workflowId)
@@ -175,6 +181,9 @@ fun CustomScreen(
     }
     val s by vm.settings.collectAsState()
     val jobs by vm.live.collectAsState()
+    // r62.1：键盘弹起时底部生成区让出高度——否则负向提示词卡（顶部舞台里唯一的内联输入框）
+    // 会被键盘挤到只剩一圈边，输入框和内容整个看不见
+    val imeVisible = WindowInsets.isImeVisible
     val mine = jobs.filter { it.mode == "custom" }
     // r21 队列进度修：snapshot 按 createdAt 降序，最新排队任务排在最前；旧写法
     // firstOrNull{非终态} 会先命中 queued，把仍在跑的 running 进度盖成「排队中」。
@@ -274,10 +283,29 @@ fun CustomScreen(
     val images = vm.specs.filter { Specs.type(it) == "file:image" && Specs.tier(it) != "advanced" }
     val videos = vm.specs.filter { Specs.type(it) == "file:video" && Specs.tier(it) != "advanced" }
     val sizes = vm.specs.filter { Specs.type(it) == "image_sizes" && Specs.tier(it) != "advanced" }
+    // r62：没有 ResolutionSelector、定义里也没有 image_sizes 时，内存里造一个兜底尺寸 spec；
+    // r63：该 spec 与普通 image_sizes 走同一个官方样式选择器（ResolutionSelectorRow），视频分支不变
+    // r65：图片工作流自带接了线的 ResolutionSelector 时，用内存 spec 让内置选择器接管（不写 definition.json）；
+    // 同一工作流里即便还有 image_sizes，也只显示这一套内置选择器。
+    val takeoverSizeNode = vm.resolutionTakeoverNode()
+    val fallbackSizeNode = vm.builtinSizeFallbackNode()
+    val builtinSizeNode = takeoverSizeNode ?: fallbackSizeNode
+    val builtinSizeSpec = remember(builtinSizeNode) {
+        builtinSizeNode?.let {
+            JSONObject()
+                .put("node_id", it)
+                .put("field", "sizes")
+                .put("type", "image_sizes")
+                .put("label", "输出尺寸")
+        }
+    }
+    val visibleSizes = if (takeoverSizeNode != null) emptyList() else sizes
     val genInts = vm.specs.filter { Specs.type(it) in setOf("int", "float") && it.optBoolean("kwb_gen") }
     val seeds = vm.specs.filter { Specs.type(it) == "int_random" && Specs.tier(it) != "advanced" }
     val advanced = vm.specs.filter {
-        Specs.tier(it) == "advanced" && Specs.type(it) in GEN_TYPES && !it.optBoolean("kwb_negative")
+        Specs.tier(it) == "advanced" && Specs.type(it) in GEN_TYPES && !it.optBoolean("kwb_negative") &&
+            // r65：接管时高级区里的 image_sizes 也藏掉——整个工作流只留接管这一套内置选择器
+            !(takeoverSizeNode != null && Specs.type(it) == "image_sizes")
     }
     val summary = customSummary(vm, LocalContext.current)
     val media = vm.mediaResults()
@@ -317,7 +345,7 @@ fun CustomScreen(
         // r55：chromeVisible=false（即时预览大图态点了空白）整块淡出+下滑并移出组合，
         // 空出的点击落回根背景（再点恢复）。图库卡片 AssetStack 在 ImmersiveStage 内随藏。
         val barSink = remember { MutableInteractionSource() }
-        ChromeFade(visible = chromeVisible) {
+        ChromeFade(visible = chromeVisible && !imeVisible) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -736,12 +764,28 @@ fun CustomScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 prompts.forEach { spec ->
+                    // r62：多框时每个框都有明确小标题（主提示词→正向提示词；其余友好名原样，
+                    // 只是字段名的用「提示词」）；单框保持现状（主提示词不重复显示小标题）
+                    val titleOverride = if (prompts.size >= 2) {
+                        if (Specs.key(spec) == mainKey) {
+                            stringResource(R.string.label_positive)
+                        } else {
+                            val friendly = Specs.displayFieldLabel(
+                                Specs.label(spec), Specs.field(spec), Specs.nodeTitle(spec),
+                            )
+                            if (friendly == Specs.field(spec)) stringResource(R.string.label_prompt)
+                            else knownText(friendly)
+                        }
+                    } else {
+                        null
+                    }
                     SpecRow(
                         vm, spec,
                         { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         { sheet = true },
                         cardTitle = R.string.label_prompt,
                         allowDraw = false,
+                        titleOverride = titleOverride,
                     )
                 }
             }
@@ -880,7 +924,7 @@ fun CustomScreen(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                val showSizesHere = sizes.isNotEmpty()
+                val showSizesHere = visibleSizes.isNotEmpty() || builtinSizeSpec != null
                 val sizeTitleRes = if (showSizesHere) R.string.card_size_batch else R.string.card_count
                 GlassCard {
                     Text(
@@ -890,7 +934,15 @@ fun CustomScreen(
                         color = ImmersiveInk,
                     )
                     if (showSizesHere) {
-                        sizes.forEach { spec ->
+                        visibleSizes.forEach { spec ->
+                            SpecRow(
+                                vm, spec,
+                                { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                { sheet = true },
+                                cardTitle = sizeTitleRes,
+                            )
+                        }
+                        builtinSizeSpec?.let { spec ->
                             SpecRow(
                                 vm, spec,
                                 { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -1118,7 +1170,7 @@ private fun ColumnScope.ImmersiveStage(
                 TextResultCards(textRows)
                 if (negatives.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    CollapsibleCard(stringResource(R.string.label_negative)) {
+                    CollapsibleCard(stringResource(R.string.label_negative), scrollContent = true) {
                         negatives.forEach { spec ->
                             SpecRow(
                                 vm, spec,
@@ -1420,9 +1472,11 @@ private fun ColumnScope.TextResultCards(rows: List<ImageRow>) {
 @Composable
 private fun CollapsibleCard(
     title: String,
+    scrollContent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
+    // r62.1：展开态存 saveable——键盘弹起若触发界面重建，也不会把卡片收回成一行
+    var open by rememberSaveable { mutableStateOf(false) }
     GlassCard {
         Row(
             Modifier.fillMaxWidth().clickable { open = !open },
@@ -1434,7 +1488,19 @@ private fun CollapsibleCard(
         }
         if (open) {
             Spacer(Modifier.height(8.dp))
-            content()
+            if (scrollContent) {
+                // r62.1：空间不够时内容区自己可滚（输入框保持原高度，不压扁）；
+                // 空间足够（正常竖屏收起键盘时）高度仍按内容走，外观不变
+                Column(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    content()
+                }
+            } else {
+                content()
+            }
         }
     }
 }

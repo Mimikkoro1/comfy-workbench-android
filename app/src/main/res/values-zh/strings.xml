@@ -71,6 +71,7 @@
     <string name="label_fixed">固定</string>
     <string name="label_seed">种子</string>
     <string name="label_prompt">提示词</string>
+    <string name="label_positive">正向提示词</string>
     <string name="label_negative">负向提示词</string>
     <string name="please_select">请选择</string>
     <string name="follow_system">跟随系统</string>
@@ -231,6 +232,18 @@
     <string name="builtin_moss_t2i">Moss 文生图</string>
     <string name="pick_size">选择尺寸</string>
     <string name="size_unset">未选，用 %1$s</string>
+    <string name="res_aspect_ratio">比例</string>
+    <string name="res_megapixels">百万像素</string>
+    <string name="res_multiple">对齐倍数</string>
+    <string name="res_aspect_square">1:1 正方形</string>
+    <string name="res_aspect_portrait_photo">2:3 竖版照片</string>
+    <string name="res_aspect_photo">3:2 横版照片</string>
+    <string name="res_aspect_portrait_standard">3:4 竖版</string>
+    <string name="res_aspect_standard">4:3 横版</string>
+    <string name="res_aspect_portrait_widescreen">9:16 竖屏</string>
+    <string name="res_aspect_widescreen">16:9 横屏</string>
+    <string name="res_aspect_ultrawide">21:9 超宽</string>
+    <string name="res_output">输出 %1$d × %2$d</string>
     <string name="no_image_yet">还没有选择图片</string>
     <string name="pick_album">从相册选择</string>
     <string name="ref_pick_album">相册</string>
@@ -709,6 +722,13 @@
     <string name="lora_strength_model">模型</string>
     <string name="lora_strength_clip">CLIP</string>
     <string name="lora_strength_invalid">不是有效数字，将使用工作流原值</string>
+    <!-- r59 power lora -->
+    <string name="lora_add">添加 LoRA</string>
+    <string name="lora_remove">删除</string>
+    <string name="lora_slot_label">LoRA %1$d</string>
+    <string name="lora_slot_limit">每个加载器最多 16 个 LoRA 槽</string>
+    <!-- r66 node cards -->
+    <string name="lora_card_after">接在 %1$s 之后</string>
     <string name="about_gpl_note">本应用基于 GPL-3.0 协议免费开源</string>
     <string name="about_quick_start">重新查看快速开始</string>
     <!-- r36 引导页 -->

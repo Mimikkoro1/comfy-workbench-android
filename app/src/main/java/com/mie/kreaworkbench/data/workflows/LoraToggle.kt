@@ -32,10 +32,6 @@ data class LoraEntry(
 /** 强度值的键：entry.key + "|" + field，例如 "2|strength_model"、"5:lora_1|strength"。 */
 fun loraStrengthKey(entryKey: String, field: String): String = "$entryKey|$field"
 
-/** 连线引用 [字符串, 整数]（与 inferOne 规则 1 同形）。 */
-private fun isLink(value: Any?): Boolean =
-    value is JSONArray && value.length() == 2 && value.opt(0) is String && value.opt(1) is Number
-
 /**
  * 单加载器识别：返回文件字段名（lora_name / lora），不是单加载器返回 null。规则：
  * ① baseClass 忽略大小写含 lora；② 有 lora_name 或 lora（按此顺序取第一个），值是 String 或连线数组；
@@ -152,8 +148,20 @@ private fun putNumber(parent: JSONObject, field: String, value: Double, original
  * 单加载器：关 → 每个强度字段写 0（不看 strengths）；开 / 无状态 → strengths 里有合法值才写。
  * Power 槽：有状态写 on；最终 on=true 才写 strength/strengthTwo，on=false 强度不动。
  * 优先级：关闭（0）> 自动强度框 > 旧暴露参数 / mirror_to 写入的值 > 工作流原值（调用方保证顺序）。
+ * r59：files = {entryKey: 文件名}——非空、非 None 的 String 才写，Power 写 slot.lora，单加载器写
+ * fileField 且原值必须是 String（连线数组永不覆盖）；added = 添加出来的槽 key 列表（"节点号:lora_N"），
+ * 先注入该节点 inputs（{on:true, lora:<file>, strength:1}，同节点已有槽带 strengthTwo 时新槽也带默认
+ * 1；没选文件 / 同名槽已存在则跳过），再走下方统一写入。不碰 ➕ Add Lora / 头部件 / model / clip 连线。
+ * files / added 为 null 或缺 key 时行为与 round16 完全一致。
  */
-fun applyLoraStates(wf: JSONObject, states: JSONObject?, strengths: JSONObject?): Int {
+fun applyLoraStates(
+    wf: JSONObject,
+    states: JSONObject?,
+    strengths: JSONObject?,
+    files: JSONObject? = null,
+    added: JSONArray? = null,
+): Int {
+    injectAddedLoraSlots(wf, files, added)
     var written = 0
     for (entry in loraEntries(wf)) {
         val node = wf.optJSONObject(entry.nodeId) ?: continue
@@ -175,6 +183,13 @@ fun applyLoraStates(wf: JSONObject, states: JSONObject?, strengths: JSONObject?)
                     written++
                 }
             }
+            // r59：单加载器文件名（fileField 原值是连线数组 / entry 无 fileField 时不写）
+            val field = entry.fileField ?: continue
+            val file = writableLoraFile(files?.opt(entry.key)) ?: continue
+            if (inputs.opt(field) is String) {
+                inputs.put(field, file)
+                written++
+            }
         } else {
             val slotObj = inputs.optJSONObject(entry.slot) ?: continue
             if (hasState) {
@@ -189,9 +204,46 @@ fun applyLoraStates(wf: JSONObject, states: JSONObject?, strengths: JSONObject?)
                     written++
                 }
             }
+            // r59：Power 槽文件名（slot.lora 在识别时就是 String，这里再守一遍）
+            val file = writableLoraFile(files?.opt(entry.key)) ?: continue
+            slotObj.put("lora", file)
+            written++
         }
     }
     return written
+}
+
+/** 可写入的文件名：非空、非 None 的 String；其余（空 / None / 数字 / 连线）返回 null。 */
+private fun writableLoraFile(raw: Any?): String? =
+    (raw as? String)?.takeIf { it.isNotBlank() && !it.equals("None", ignoreCase = true) }
+
+/**
+ * r59：added 槽注入（就地改 wf）。key 形如 "节点号:lora_N"；没选文件（files 缺 key / 空 / None）
+ * 的槽跳过不注入；inputs 已有同名槽不覆盖；同节点已有槽带 strengthTwo 时新槽也带（默认 1）。
+ */
+private fun injectAddedLoraSlots(wf: JSONObject, files: JSONObject?, added: JSONArray?) {
+    if (added == null || added.length() == 0) return
+    for (i in 0 until added.length()) {
+        val key = added.optString(i)
+        val sep = key.indexOf(':')
+        if (sep <= 0) continue
+        val slotName = key.substring(sep + 1)
+        if (loraSlotNumber(slotName) == null) continue
+        val file = writableLoraFile(files?.opt(key)) ?: continue
+        val node = wf.optJSONObject(key.substring(0, sep)) ?: continue
+        val inputs = node.optJSONObject("inputs") ?: continue
+        if (inputs.has(slotName)) continue
+        val slotObj = JSONObject().put("on", true).put("lora", file).put("strength", 1)
+        val keys = inputs.keys()
+        var hasTwo = false
+        while (keys.hasNext() && !hasTwo) {
+            val name = keys.next()
+            if (loraSlotNumber(name) == null) continue
+            hasTwo = inputs.optJSONObject(name)?.opt("strengthTwo") is Number
+        }
+        if (hasTwo) slotObj.put("strengthTwo", 1)
+        inputs.put(slotName, slotObj)
+    }
 }
 
 /**
@@ -213,6 +265,99 @@ fun resolveLoraOn(
                     savedOn != null && savedOn.opt(e.key) is Boolean -> savedOn.optBoolean(e.key)
                     defOn != null && defOn.opt(e.key) is Boolean -> defOn.optBoolean(e.key)
                     else -> e.defaultOn
+                },
+            )
+        }
+    }
+}
+
+/**
+ * r59：Power 槽名 lora_N → N；不是槽名（含 slot 为 null）返回 null。
+ */
+fun loraSlotNumber(slot: String?): Int? =
+    slot?.let { POWER_SLOT_REGEX.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+
+/**
+ * r59：该节点下一个可用槽名 = 已有槽号（工作流 inputs 里的全部 lora_N，含无效槽）与
+ * added 键里槽号的最大值 + 1。节点 / inputs 不存在返回 null。
+ */
+fun nextLoraSlot(wf: JSONObject, nodeId: String, addedKeys: List<String>): String? {
+    val inputs = wf.optJSONObject(nodeId)?.optJSONObject("inputs") ?: return null
+    var max = 0
+    val keys = inputs.keys()
+    while (keys.hasNext()) {
+        val n = loraSlotNumber(keys.next()) ?: continue
+        if (n > max) max = n
+    }
+    for (key in addedKeys) {
+        val n = loraSlotNumber(key.substringAfter(':')) ?: continue
+        if (n > max) max = n
+    }
+    return "lora_${max + 1}"
+}
+
+/**
+ * r59：added 槽（工作流里还没有的 lora_N）合成运行时 entry，与真实 entry 合并成同一份列表：
+ * 强度字段 = strength（同节点已有槽带 strengthTwo 时再加 strengthTwo），默认都是 1；
+ * on 默认 true；fileName 空（等用户选文件）。节点不存在 / 槽名不合法 / 与工作流已有输入重名的
+ * key 跳过（过期 key 随之被 resolve / persist 丢掉）。
+ */
+fun synthesizedLoraEntries(wf: JSONObject?, addedKeys: List<String>): List<LoraEntry> {
+    if (wf == null || addedKeys.isEmpty()) return emptyList()
+    return buildList {
+        for (key in addedKeys) {
+            val sep = key.indexOf(':')
+            if (sep <= 0) continue
+            val nid = key.substring(0, sep)
+            val slotName = key.substring(sep + 1)
+            if (loraSlotNumber(slotName) == null) continue
+            val node = wf.optJSONObject(nid) ?: continue
+            val inputs = node.optJSONObject("inputs") ?: continue
+            if (inputs.has(slotName)) continue
+            val classType = node.optString("class_type")
+            val nodeTitle = node.optJSONObject("_meta")?.optString("title").orEmpty()
+                .ifBlank { classType }
+            val keys = inputs.keys()
+            var hasTwo = false
+            while (keys.hasNext() && !hasTwo) {
+                val name = keys.next()
+                if (loraSlotNumber(name) == null) continue
+                hasTwo = inputs.optJSONObject(name)?.opt("strengthTwo") is Number
+            }
+            val fields = if (hasTwo) listOf("strength", "strengthTwo") else listOf("strength")
+            add(
+                LoraEntry(
+                    key = key, nodeId = nid, slot = slotName, classType = classType,
+                    nodeTitle = nodeTitle, fileField = null, fileName = "",
+                    strengthFields = fields,
+                    strengthDefaults = fields.associateWith { 1.0 },
+                    defaultOn = true,
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * r59：文件名初值（entryKey → 文件名）。优先级：saved（last_values.json）的 kwb_lora_file →
+ * def（definition.json）顶层 kwb_lora_file → entry.fileName（工作流原值）。
+ * 只返回 entries 里存在的 key（过期 key 丢掉；added 槽靠合成 entry 保住）。
+ */
+fun resolveLoraFile(
+    entries: List<LoraEntry>,
+    saved: JSONObject?,
+    def: JSONObject?,
+): Map<String, String> {
+    val savedFiles = saved?.optJSONObject("kwb_lora_file")
+    val defFiles = def?.optJSONObject("kwb_lora_file")
+    return buildMap {
+        for (e in entries) {
+            put(
+                e.key,
+                when {
+                    savedFiles != null && savedFiles.has(e.key) -> savedFiles.optString(e.key)
+                    defFiles != null && defFiles.has(e.key) -> defFiles.optString(e.key)
+                    else -> e.fileName
                 },
             )
         }

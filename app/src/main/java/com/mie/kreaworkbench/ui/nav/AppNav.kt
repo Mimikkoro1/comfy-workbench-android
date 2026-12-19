@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -105,6 +106,9 @@ import com.mie.kreaworkbench.ui.screens.settings.FeedbackPage
 import com.mie.kreaworkbench.ui.screens.settings.SettingsHome
 import com.mie.kreaworkbench.ui.screens.viewer.ViewerScreen
 import android.net.Uri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -199,6 +203,19 @@ fun AppNav(nav: NavModel) {
     // r27.2：全 App 唯一一份背景的数据源。CustomModel 是 Activity 级 ViewModel，
     // 和 HomeLayer 里拿到的是同一个实例。
     val rootVm: CustomModel = viewModel()
+
+    // r58：App 切后台（ON_STOP）立刻刷盘生成页表单（last_values.json），防进程在后台被杀后
+    // restore() 读回防抖窗口外的旧值。挂在 Activity 级 rootVm 上，人在图库/设置 tab 时切后台也覆盖。
+    // 只听 ON_STOP：ON_PAUSE 弹层/底栏 sheet 也会触发，写盘太频；ON_DESTROY 由 onCleared() 兜底。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) rootVm.flushPersist()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val rootMedia = rootVm.mediaResults()
     val rootNewResultId by rootVm.lastResultId.collectAsState()
     val rootWorkflow by nav.workflow.collectAsState()

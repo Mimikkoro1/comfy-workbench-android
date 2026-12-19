@@ -35,18 +35,42 @@ import com.mie.kreaworkbench.data.comfy.readCache
 import com.mie.kreaworkbench.data.comfy.writeCache
 import com.mie.kreaworkbench.data.settings.UserSettings
 import com.mie.kreaworkbench.data.workflows.LoraEntry
+import com.mie.kreaworkbench.data.workflows.PromptRole
 import com.mie.kreaworkbench.data.workflows.Specs
 import com.mie.kreaworkbench.data.workflows.VIDEO_SIZE_720P
 import com.mie.kreaworkbench.data.workflows.VIDEO_SIZE_SOURCE
 import com.mie.kreaworkbench.data.workflows.loraManagedSpecKeys
 import com.mie.kreaworkbench.data.workflows.loraStrengthKey
 import com.mie.kreaworkbench.data.workflows.loraEntries as loraEntriesOf
+import com.mie.kreaworkbench.data.workflows.isPlaceholderSpec
 import com.mie.kreaworkbench.data.workflows.isTextToImageWorkflow
 import com.mie.kreaworkbench.data.workflows.outputKindOf
 import com.mie.kreaworkbench.data.workflows.pickOutputNode
 import com.mie.kreaworkbench.data.workflows.resolveLoraOn
 import com.mie.kreaworkbench.data.workflows.resolveLoraStrength
+import com.mie.kreaworkbench.data.workflows.resolveLoraFile
+import com.mie.kreaworkbench.data.workflows.nextLoraSlot
+import com.mie.kreaworkbench.data.workflows.synthesizedLoraEntries
 import com.mie.kreaworkbench.data.workflows.upgradeSamplerComboSpecs
+import com.mie.kreaworkbench.data.workflows.correctPromptRoles
+import com.mie.kreaworkbench.data.workflows.specPromptRole
+import com.mie.kreaworkbench.data.workflows.workflowHasResolutionSelector
+import com.mie.kreaworkbench.data.workflows.fallbackSizeTarget
+import com.mie.kreaworkbench.data.workflows.ResolutionState
+import com.mie.kreaworkbench.data.workflows.clampResolutionMegapixels
+import com.mie.kreaworkbench.data.workflows.clampResolutionMultiple
+import com.mie.kreaworkbench.data.workflows.deriveResolutionState
+import com.mie.kreaworkbench.data.workflows.officialResolutionSize
+import com.mie.kreaworkbench.data.workflows.parseSizeLiteral
+import com.mie.kreaworkbench.data.workflows.restoreResolution
+import com.mie.kreaworkbench.data.workflows.restoreTakeoverResolution
+import com.mie.kreaworkbench.data.workflows.appResolutionSelectorApplies
+import com.mie.kreaworkbench.data.workflows.RESOLUTION_TAKEOVER_KEY
+import com.mie.kreaworkbench.data.workflows.RESOLUTION_TAKEOVER_SIZE_KEY
+import com.mie.kreaworkbench.data.workflows.resolutionExactFlag
+import com.mie.kreaworkbench.data.workflows.resolutionStateToJson
+import com.mie.kreaworkbench.data.workflows.resolutionTakeoverHiddenSpecKeys
+import com.mie.kreaworkbench.data.workflows.resolutionTakeoverSelectorNode
 import com.mie.kreaworkbench.startGenerationService
 import com.mie.kreaworkbench.util.VIDEO_MAX_BYTES
 import com.mie.kreaworkbench.util.VideoThumb
@@ -67,6 +91,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -190,7 +215,9 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         private set
     var outputKind by mutableStateOf("image")
         private set
-    private var workflowJson: JSONObject? = null
+    /** 当前工作流 JSON（r66：「模型和采样」页分卡时只读检查加载器/采样器连线）。 */
+    var workflowJson: JSONObject? = null
+        private set
     private var boundId: String? = null
 
     // LoRA 开关 / 强度（round16）：运行时从 workflow.json 识别，开关与强度按工作流持久化
@@ -199,6 +226,13 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     var loraOn by mutableStateOf(emptyMap<String, Boolean>())
         private set
     var loraStrength by mutableStateOf(emptyMap<String, String>()) // strengthKey → 框文本
+        private set
+
+    // r59：文件名（entryKey → 文件名；Power 槽 + 没有 model spec 的单加载器；存 last_values 的 kwb_lora_file）
+    var loraFile by mutableStateOf(emptyMap<String, String>())
+        private set
+    // r59：添加出来的槽 key 列表（"873:lora_2"；存 last_values 的 kwb_lora_added）
+    var loraAdded by mutableStateOf(emptyList<String>())
         private set
 
     /** 被自动强度框接管的旧暴露参数 spec key（设置页参数卡不再渲染） */
@@ -217,6 +251,9 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         private set
     var sizesSelected by mutableStateOf(emptyList<String>())
         private set
+    /** r63 / r65：官方样式分辨率选择器状态。图片工作流（image_sizes 定义 / r62 兜底落点 / 自带接了线的 ResolutionSelector 接管）非空；视频为 null。 */
+    var resolutionState by mutableStateOf<ResolutionState?>(null)
+        private set
     var batchSize by mutableStateOf(1)
         private set
 
@@ -231,6 +268,12 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     // 选项拉取失败（401/超时/断网）的 spec key（round13 第 4 项）：这些槽位 UI 退化为
     // 可编辑输入框并提示，而不是只读文本；重拉成功后清空。
     var choiceLoadFailed by mutableStateOf(emptySet<String>())
+        private set
+
+    // r59：LoRA 文件下拉的共用选项（Power 槽 + 无 model spec 的单加载器），与 objinfo 缓存同一套
+    var loraChoices by mutableStateOf(emptyList<String>())
+        private set
+    var loraChoicesFailed by mutableStateOf(false)
         private set
 
     // r42：当前显示的选项来自本地缓存（还没从服务器拉到新的）。拉到新值或本机没缓存为 false。
@@ -288,31 +331,76 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         return type == "prompt_pool" || (type == "text" && Specs.key(spec) == mainPromptKey())
     }
 
-    /** 主提示词：example_key=="prompt" 优先 → 第一个 prompt_pool → 第一个 text（负向除外）。 */
+    /**
+     * 主提示词：r62 先选连线角色为 POSITIVE 的提示词 spec；没有再走原顺序
+     * （example_key=="prompt" 优先 → 第一个 prompt_pool → 第一个 text），负向一律除外。
+     */
     fun mainPrompt(): String {
         val key = mainPromptKey() ?: return ""
         return textValues[key].orEmpty()
     }
 
     fun mainPromptKey(): String? {
+        val wf = workflowJson
+        val positive = if (wf != null) {
+            specs.firstOrNull {
+                (Specs.type(it) == "text" || Specs.type(it) == "prompt_pool") &&
+                    !it.optBoolean("kwb_negative") &&
+                    specPromptRole(wf, it) == PromptRole.POSITIVE
+            }
+        } else {
+            null
+        }
         val byExample = specs.firstOrNull {
             (Specs.type(it) == "text" || Specs.type(it) == "prompt_pool") &&
                 Specs.exampleKey(it) == "prompt" && !it.optBoolean("kwb_negative")
         }
         val pool = specs.firstOrNull { Specs.type(it) == "prompt_pool" && !it.optBoolean("kwb_negative") }
         val text = specs.firstOrNull { Specs.type(it) == "text" && !it.optBoolean("kwb_negative") }
-        return (byExample ?: pool ?: text)?.let { Specs.key(it) }
+        return (positive ?: byExample ?: pool ?: text)?.let { Specs.key(it) }
     }
+
+    /**
+     * r62：内置尺寸兜底的落点节点 id。工作流自带 ResolutionSelector、定义里已有 image_sizes、
+     * 视频工作流或找不到可写字面量宽高的尺寸节点 → null（不兜底，行为与之前一致）。
+     */
+    fun builtinSizeFallbackNode(): String? {
+        val wf = workflowJson ?: return null
+        if (outputKind == "video") return null
+        if (workflowHasResolutionSelector(wf)) return null
+        if (specs.any { Specs.type(it) == "image_sizes" }) return null
+        return fallbackSizeTarget(wf)
+    }
+
+    /**
+     * r65：图片工作流自带接了线的 ResolutionSelector 时，由「尺寸与张数」的内置选择器接管；
+     * 返回读取来源节点（节点号升序第一个）。视频 / 没有接管 → null。
+     */
+    fun resolutionTakeoverNode(): String? = resolutionTakeoverSelectorNode(outputKind, workflowJson)
+
+    /** r65：接管后「模型和采样」页要藏掉的三个参数（只藏显示，不动 definition / 导入勾选）。 */
+    fun resolutionTakeoverHiddenKeys(): Set<String> =
+        resolutionTakeoverHiddenSpecKeys(outputKind, workflowJson)
 
     /** 生成页/设置页按当前工作流绑定定义（两页共用同一 VM 实例，boundId 去重）；
      *  工作流已删除 → 提示后置空（回空状态，tab 随 currentWorkflow 切换）。 */
     fun bind(id: String) {
         if (boundId == id) return
         val previous = boundId
-        // 编辑后 300ms 内切走：旧工作流的防抖落盘还挂着，先记下再取消。
-        // 旧实现只 cancel 不刷盘，这次编辑静默丢失，restore 只能读到上次落盘的旧值（甚至全默认）。
-        val pendingFlush = persistJob?.isActive == true
+        // 编辑后 300ms 内切走：旧工作流的防抖落盘还挂着，先取消——挂起的编辑由下面的快照统一补写。
         persistJob?.cancel()
+        // r61：换绑当下先拍上一工作流的内存快照（必须在改 boundId / 清参考图之前）。
+        // 只要上一工作流表单已 restore 完成，无论防抖在不在都把快照写进 previous 的
+        // last_values.json——不再只在「防抖 job 还活着」时才写：断线窗口里防抖可能已被
+        // flush 取消过（旧路径取消且不写盘），或防抖已跑完而盘上仍是更早的快照，
+        // 这两种情况以前都会丢编辑 → 切换后 restore 读回旧值（参数回溯，本轮主 bug）。
+        // previous 尚未就绪（首次绑定 / 上一轮 restore 还没跑完）不写：不用空表单/残值盖盘（r58.1 同一原则）。
+        val previousSnap =
+            if (previous != null && FormPersist.shouldFlushPrevious(previous, loadedId, specs.isEmpty())) {
+                snapshotForm(previous)
+            } else {
+                null
+            }
         boundId = id
         autoRefreshDone = false
         tempPrompt = ""
@@ -322,11 +410,13 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         sourceUri = null
         clearVideo()
         viewModelScope.launch {
-            // ① 挂起的编辑先刷盘到旧工作流（目标必须是旧 id，此时 boundId 已指向新工作流）；
+            // ① 上一工作流（已就绪表单）的换绑快照先刷盘（目标必须是旧 id，此时 boundId 已指向新工作流）；
             //    刷盘失败不拦换绑，只是丢这次编辑
-            if (pendingFlush && previous != null) {
+            if (previousSnap != null) {
                 try {
-                    withContext(Dispatchers.IO) { persistNow(previous) }
+                    withContext(Dispatchers.IO) {
+                        c.workflowStore.saveValues(previousSnap.id, previousSnap.doc)
+                    }
                 } catch (_: Exception) {
                 }
             }
@@ -337,7 +427,7 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                     c.engine.revision.update { it + 1 }
                 }
             }
-            // ③ 再加载新工作流：restore 读到的一定是已把挂起编辑落盘后的 last_values.json
+            // ③ 再加载新工作流：restore 读到的一定是已把上一工作流编辑落盘后的 last_values.json
             loadBound(id)
         }
     }
@@ -345,9 +435,15 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     /**
      * r38 E5：从 bind 抽出的加载尾（绑定与「编辑参数后同 id 重载」共用）：
      * 读工作流与定义 → 组 specs → restore → 拉模型选项。工作流已删 → 置空回空状态。
+     * r61：`loading` 到 restore 完成为止——选项网络（loadChoices/maybeAutoRefreshChoices）
+     * 不再算「表单加载中」：断线时 /object_info 会对每个槽超时数十秒，旧实现整段 loading
+     * 让 flushPersist 的 r58.1 准入把挂起编辑取消且不写盘（洞 2）。选项失败只影响下拉，
+     * 不动已 restore 的表单值。
      */
     private suspend fun loadBound(id: String) {
         loading = true
+        // r61：进入加载即摘牌——内存表单不再归属任何 id，flush/换绑不拿半旧表单写盘
+        loadedId = null
         try {
             val pair = c.workflowStore.get(id)
             if (pair == null) {
@@ -368,13 +464,24 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                     arr.optJSONObject(i)?.let { add(it) }
                 }
             }.let { upgradeSamplerComboSpecs(it, wf) }
-            loraEntries = loraEntriesOf(wf)
-            restore(id)
+                // r59 E：➕ 占位按钮等不该暴露的 spec（旧定义已导入、没重导）运行时滤掉：
+                // 不渲染、不进主提示词判定、提交不写回（保持工作流原值）
+                .filter { !isPlaceholderSpec(it) }
+                // r62：按连线纠正已导入定义的正负向（只改内存，不回写 definition.json）
+                .let { correctPromptRoles(it, wf) }
+            val realEntries = loraEntriesOf(wf)
+            restore(id, realEntries)
             loraManaged = loraManagedSpecKeys(loraEntries, specs)
+            // r61：本地 restore 完成，表单就绪并归属该 id——「表单 loading」到此结束，
+            // 编辑/刷盘/换绑恢复正常；下面的选项网络失败只影响下拉提示
+            loadedId = id
+            loading = false
             // 换绑先清上一工作流的选项映射，避免同名 key（node|field 可能撞）串台；
             // 下面 loadChoices 失败的槽位就是「无选项 + 提示」，而不是残留旧值
             modelChoices = emptyMap()
             comboChoices = emptyMap()
+            loraChoices = emptyList()
+            loraChoicesFailed = false
             loadChoices()
             maybeAutoRefreshChoices()
         } catch (e: Exception) {
@@ -394,14 +501,15 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             persistJob?.cancel()
             try {
-                withContext(Dispatchers.IO) { persistNow(id) }
+                // r61：同 id 重载，先按快照把当前表单写盘（表单已就绪，快照即活内存）
+                writeSnapshot(snapshotForm(id))
             } catch (_: Exception) {
             }
             loadBound(id)
         }
     }
 
-    private suspend fun restore(id: String) {
+    private suspend fun restore(id: String, realEntries: List<LoraEntry>) {
         val saved = c.workflowStore.lastValues(id)
         batchSize = saved.optInt("batch", c.settings.current().batch).coerceIn(1, 10)
         val values = saved.optJSONObject("values") ?: JSONObject()
@@ -447,13 +555,65 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         if (outputKind == "video" && !saved.has("sizes") && sizesSelected.singleOrNull() != VIDEO_SIZE_SOURCE) {
             sizesSelected = listOf(VIDEO_SIZE_720P)
         }
+        // r62：没有 image_sizes 定义、也无 ResolutionSelector 时用内置尺寸兜底。
+        // 没存过 sizes → 落点节点当前宽高（原始值交给 r63 的反推；没有就留给官方默认 1024×1024）。
+        val fallbackNode = builtinSizeFallbackNode()
+        if (sizesSelected.isEmpty() && fallbackNode != null) {
+            val inputs = workflowJson?.optJSONObject(fallbackNode)?.optJSONObject("inputs")
+            val w = (inputs?.opt("width") as? Number)?.toInt()
+            val h = (inputs?.opt("height") as? Number)?.toInt()
+            if (w != null && h != null && w > 0 && h > 0) sizesSelected = listOf("${w}x${h}")
+        }
+        // r63：图片工作流（有 image_sizes 定义或 r62 兜底落点）统一走官方样式选择器；
+        // r65：自带接了线的 ResolutionSelector 的图片工作流也由内置选择器接管（初始值另有 restoreTakeoverResolution）；
+        // 视频不动。
+        val hasImageSizesSpec = specs.any { Specs.type(it) == "image_sizes" }
+        val ownSelector = workflowJson?.let { workflowHasResolutionSelector(it) } ?: false
+        val takeoverNode = resolutionTakeoverNode()
+        if (appResolutionSelectorApplies(outputKind, hasImageSizesSpec, fallbackNode, ownSelector)) {
+            val restored = if (takeoverNode != null) {
+                // r65：自带选择器接管：kwb_resolution → 节点三项（旧参数存档 values 覆盖）→ 官方默认
+                restoreTakeoverResolution(
+                    saved,
+                    sizesSelected,
+                    takeoverNode,
+                    workflowJson?.optJSONObject(takeoverNode)?.optJSONObject("inputs"),
+                )
+            } else {
+                val sizeNodeId = fallbackNode
+                    ?: specs.firstOrNull { Specs.type(it) == "image_sizes" }?.let { Specs.nodeId(it) }
+                val sizeInputs = sizeNodeId?.let { workflowJson?.optJSONObject(it)?.optJSONObject("inputs") }
+                val nodeW = (sizeInputs?.opt("width") as? Number)?.toInt()
+                val nodeH = (sizeInputs?.opt("height") as? Number)?.toInt()
+                restoreResolution(saved, sizesSelected, nodeW, nodeH)
+            }
+            resolutionState = restored.state
+            sizesSelected = listOf(restored.size)
+        } else {
+            resolutionState = null
+        }
         textValues = t
         boolValues = b
         randomOn = r
         // LoRA 开关 / 强度（round16）：saved.kwb_lora_on / kwb_lora_strength → 旧暴露参数的值 → def → 工作流原值
+        // r59：added 槽合成 entry 并入同一份列表（node 已不存在的 key 丢掉）；
+        // 文件名 saved.kwb_lora_file → def 顶层 → 工作流原值，只留可编辑槽（带 spec 的单加载器走 values）
         val def = defJson
+        val addedRaw = saved.optJSONArray("kwb_lora_added")
+        val addedKeys = buildList {
+            if (addedRaw != null) {
+                for (i in 0 until addedRaw.length()) {
+                    addedRaw.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        }
+        val synthesized = synthesizedLoraEntries(workflowJson, addedKeys)
+        loraAdded = addedKeys.filter { key -> synthesized.any { it.key == key } }
+        loraEntries = realEntries + synthesized
+        rebuildLoraEditableKeys()
         loraOn = resolveLoraOn(loraEntries, saved, def)
         loraStrength = resolveLoraStrength(loraEntries, specs, saved, def)
+        loraFile = resolveLoraFile(loraEntries, saved, def).filterKeys { it in loraEditableKeys }
     }
 
     private fun trimNum(d: Double): String =
@@ -500,11 +660,20 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+            // r59：LoRA 文件列表走同一份 objinfo 缓存（key = LoraLoader|lora_name）；
+            // 没有可编辑 LoRA 槽的工作流不因此点亮「来自缓存」
+            if (loraEditableKeys.isNotEmpty()) {
+                cached["LoraLoader|lora_name"]?.takeIf { it.isNotEmpty() }?.let {
+                    loraChoices = it
+                    fromCache = true
+                }
+            }
         }
         choicesFromCache = fromCache
 
         val failed = mutableSetOf<String>()
-        // r42：本轮成功拉到的选项（key = classType|field，与缓存文件同维度）
+        loraChoicesFailed = false
+        // r59：本轮成功拉到的选项（key = classType|field，与缓存文件同维度）
         val fresh = LinkedHashMap<String, List<String>>()
         for (spec in specs) {
             val key = Specs.key(spec)
@@ -547,6 +716,21 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        // r59：LoRA 文件列表（Power 槽与无 model spec 的单加载器共用一份）。rgthree 的 lora 不是
+        // 顶层 combo，不问它；用 LoraLoader.lora_name，本机没这个节点再试 LoraLoaderModelOnly。
+        // 失败保留旧列表并标 failed（UI 退化输入框），成功非空才写缓存。
+        try {
+            var list = c.api.modelChoices("LoraLoader", "lora_name")
+            if (list.isEmpty()) list = c.api.modelChoices("LoraLoaderModelOnly", "lora_name")
+            if (list.isNotEmpty()) {
+                loraChoices = list
+                loraChoicesFailed = false
+                choicesFromCache = false
+                fresh["LoraLoader|lora_name"] = list
+            }
+        } catch (_: Exception) {
+            loraChoicesFailed = true
+        }
         choiceLoadFailed = failed
         // r42：只有成功拉到非空列表才写缓存（merge 再挡一层：fresh 里的空 key 不覆盖旧值）
         if (fresh.isNotEmpty()) {
@@ -579,7 +763,7 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
             refreshing = true
             try {
                 loadChoices()
-                if (choiceLoadFailed.isNotEmpty()) {
+                if (choiceLoadFailed.isNotEmpty() || loraChoicesFailed) {
                     onDone(getApplication<Application>().str(R.string.err_cannot_connect))
                 } else {
                     onDone(null)
@@ -596,6 +780,13 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
 
     private var persistJob: Job? = null
 
+    /**
+     * r61：内存表单当前归属的工作流 id——restore() 跑完时置成该 id，进入 loadBound 即摘牌（null）。
+     * 「表单已加载完成」的唯一判据：flush / 换绑 / persist 调度都拿它裁决，不再用
+     * 「loading 是否结束」（旧 loading 涵盖选项网络，断线时会挂数十秒）。
+     */
+    private var loadedId: String? = null
+
     /** r35.1：本轮绑定是否已自动补拉过选项（每次换绑重置，只补一次，不循环重试）。 */
     private var autoRefreshDone = false
 
@@ -609,6 +800,8 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                     if (spec.optString("kwb_combo").isNotBlank() && comboChoices[key].isNullOrEmpty()) return true
             }
         }
+        // r59：有可编辑 LoRA 槽但文件列表还没拉到 → 也算缺（自动补拉一次）
+        if (loraEditableKeys.isNotEmpty() && loraChoices.isEmpty()) return true
         return false
     }
 
@@ -639,55 +832,76 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 表单值落盘：打字/拖滑条高频触发，做 300ms debounce；提交前等关键路径用 persistNow() 直写。 */
+    /**
+     * 表单值落盘：打字/拖滑条高频触发，做 300ms debounce；提交前等关键路径用 persistNow() 直写。
+     * r61：调度当下拍 (id, 文档) 快照，到期写快照——其间内存被 restore/换绑改掉也不影响落盘内容；
+     * 表单尚未 restore 完成（boundId != loadedId）不挂 job：那时拍到的不是本工作流的表单。
+     */
     fun persist() {
+        val id = boundId ?: return
+        if (!FormPersist.canSchedulePersist(id, loadedId)) return
+        val snap = snapshotForm(id)
         persistJob?.cancel()
         persistJob = viewModelScope.launch {
             delay(300)
-            persistNow(boundId)
+            writeSnapshot(snap)
         }
     }
 
-    /** 落盘目标显式传 id：bind() 换绑刷盘时写旧 id，其余调用方传 boundId。 */
-    private suspend fun persistNow(id: String?) {
-        if (id == null) return
-        val values = JSONObject()
-        for (spec in specs) {
-            val key = Specs.key(spec)
-            when (Specs.type(spec)) {
-                "text", "prompt_pool", "select", "model" -> values.put(key, textValues[key].orEmpty())
-                "int", "int_random" -> values.put(key, textValues[key]?.toLongOrNull() ?: 0L)
-                "float" -> values.put(key, textValues[key]?.toDoubleOrNull() ?: 0.0)
-                "bool" -> values.put(key, boolValues[key] ?: false)
-                "image_sizes" -> values.put(key, JSONArray(sizesSelected))
+    /**
+     * r58：切后台（ON_STOP）/ VM 销毁前立刻刷盘——取消防抖并把表单值直写 last_values.json，
+     * 防进程在后台被杀后 restore() 只能读到防抖窗口外的旧值。
+     * 无绑定工作流时空操作；只写盘，不 bind()/restore()。
+     *
+     * r58.1：只在确实挂着未落盘的防抖编辑时才写，且表单须已 restore 完成（loadedId == boundId）——
+     * 未完成时内存可能是空表单（或上一工作流的残值），无条件写盘会把盘上好的 last_values.json 覆盖掉。
+     *
+     * r61：准入选用 loadedId 而非 loading——loading 不再涵盖选项网络（洞 1），restore 完成后
+     * 即使 /object_info 还在超时挂起，挂起编辑也要立刻落盘，不再「cancel 且静默丢编辑」（洞 2）。
+     * 防御分支（pending 但未就绪，正常时序到不了）不 cancel、让防抖 job 自己收尾：
+     * 它写的是调度时拍的快照，写盘前仍核快照 id == loadedId，不会用空表单盖盘。
+     */
+    fun flushPersist() {
+        val id = boundId ?: return
+        val pending = persistJob?.isActive == true
+        if (!FormPersist.shouldFlushNow(id, loadedId, pending, specs.isEmpty())) return
+        persistJob?.cancel()
+        val snap = snapshotForm(id)
+        viewModelScope.launch {
+            try {
+                writeSnapshot(snap)
+            } catch (_: Exception) {
+                // 静默：与 bind()/onDefinitionEdited() 的刷盘失败处理一致，不弹 toast
             }
         }
-        val randoms = JSONObject()
-        randomOn.forEach { (k, v) -> randoms.put(k, v) }
-        // LoRA 私有键（round16）：不进 values（否则会被当成 spec 值）；强度只存合法有限的数字
-        val loraOnDoc = JSONObject()
-        loraOn.forEach { (k, v) -> loraOnDoc.put(k, v) }
-        val loraStrengthDoc = JSONObject()
-        loraStrength.forEach { (k, v) ->
-            v.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { loraStrengthDoc.put(k, it) }
-        }
-        val doc = JSONObject()
-            .put("values", values)
-            .put("sizes", JSONArray(sizesSelected))
-            .put("random", randoms)
-            .put("batch", batchSize)
-            .put(
-                "kwb_draw_filter",
-                JSONObject().put("cat", drawCat).put("inc", drawInc).put("exc", drawExc),
-            )
-            .put("kwb_lora_on", loraOnDoc)
-            .put("kwb_lora_strength", loraStrengthDoc)
-        c.workflowStore.saveValues(id, doc)
+    }
+
+    /** r61：调度/flush/换绑共用的表单快照（调度当下拍文档，写盘不读后来的活内存）。 */
+    private fun snapshotForm(id: String): FormSnapshot =
+        FormSnapshot(id, buildValuesDoc())
+
+    private fun buildValuesDoc(): JSONObject = buildLastValuesDoc(
+        specs, textValues, boolValues, randomOn, sizesSelected, batchSize,
+        drawCat, drawInc, drawExc, loraOn, loraStrength, loraFile, loraAdded,
+        resolution = resolutionState,
+    )
+
+    /** 快照落盘：写之前再核一次快照 id 仍是当前就绪表单的 id（其间换绑过就丢弃，防串写）。 */
+    private suspend fun writeSnapshot(snap: FormSnapshot) {
+        if (!FormPersist.snapshotStillValid(snap.id, loadedId)) return
+        withContext(Dispatchers.IO) { c.workflowStore.saveValues(snap.id, snap.doc) }
+    }
+
+    /** 落盘目标显式传 id：直写活内存的调用方（restoreDefaults / 提交前等就绪路径）传 boundId；
+     *  防抖 / flush / 换绑刷盘已改走 snapshotForm + writeSnapshot（r61）。 */
+    private suspend fun persistNow(id: String?) {
+        if (id == null) return
+        c.workflowStore.saveValues(id, buildValuesDoc())
     }
 
     // ---- 各控件的更新入口 ----
 
-    fun setText(key: String, value: String, maxChars: Int = 2000) {
+    fun setText(key: String, value: String, maxChars: Int = Specs.TEXT_MAX_CHARS) {
         textValues = textValues + (key to value.take(maxChars))
     }
 
@@ -702,6 +916,37 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     /** 设置当前尺寸（单选语义：替换，不是追加）。 */
     fun setSize(value: String) {
         sizesSelected = listOf(value)
+    }
+
+    // ---- r63：官方样式分辨率选择器（比例 + 百万像素 + 对齐倍数） ----
+
+    private fun updateResolution(transform: (ResolutionState) -> ResolutionState) {
+        val cur = resolutionState ?: return
+        val next = transform(cur).copy(custom = false)
+        val wh = officialResolutionSize(next.aspect, next.megapixels, next.multiple) ?: return
+        resolutionState = next
+        sizesSelected = listOf("${wh.first}x${wh.second}")
+        persist()
+    }
+
+    fun setResolutionAspect(aspect: String) {
+        updateResolution { it.copy(aspect = aspect) }
+    }
+
+    fun setResolutionMegapixels(value: Double) {
+        if (!value.isFinite()) return
+        updateResolution { it.copy(megapixels = clampResolutionMegapixels(value)) }
+    }
+
+    fun setResolutionMultiple(value: Int) {
+        updateResolution { it.copy(multiple = clampResolutionMultiple(value)) }
+    }
+
+    /** 自定义精确宽高：保留输入值（提交照旧 parseSizes → align16）；三项显示反推值，用户再动选择器任意一项即切回选择器状态。 */
+    fun setCustomImageSize(value: String) {
+        val wh = parseSizeLiteral(value) ?: return
+        sizesSelected = listOf(value)
+        resolutionState = deriveResolutionState(wh.first, wh.second).copy(custom = true)
     }
 
     fun setBatch(n: Int) {
@@ -726,6 +971,16 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         return loraEntries.firstOrNull { it.slot == null && it.nodeId == nid && it.fileField == field }
     }
 
+    // r59：LoraToggleRow 可编辑文件的槽（Power 槽 + 没有 model spec 的单加载器）。
+    // loraFile 只存这些 key，避免覆盖带 model spec 的单加载器（那边走 values）。
+    private var loraEditableKeys: Set<String> = emptySet()
+
+    private fun rebuildLoraEditableKeys() {
+        loraEditableKeys = loraEntries.filter { e ->
+            e.slot != null || specs.none { s -> loraEntryForSpec(s) == e }
+        }.map { it.key }.toSet()
+    }
+
     fun setLoraOn(key: String, on: Boolean) {
         loraOn = loraOn + (key to on)
         persist()
@@ -735,6 +990,51 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     fun setLoraStrength(strengthKey: String, raw: String) {
         val filtered = raw.filter { it.isDigit() || it == '.' || it == '-' }.take(20)
         loraStrength = loraStrength + (strengthKey to filtered)
+        persist()
+    }
+
+    // ---- LoRA 文件下拉 / 添加槽（r59，设置页模型卡） ----
+
+    /** Power 槽 / 无 model spec 的单加载器选文件（下拉或退化输入框）。 */
+    fun setLoraFile(key: String, file: String) {
+        loraFile = loraFile + (key to file.take(400))
+        persist()
+    }
+
+    /**
+     * 给 Power 节点添加一个 lora_{n+1} 槽：合成 entry 并入列表、开关默认开、强度默认 1，
+     * 文件等用户在下拉里选（没选文件提交时不注入）。每节点上限 16（含原有），超了只提示不崩。
+     */
+    fun addLoraSlot(nodeId: String) {
+        val wf = workflowJson ?: return
+        if (loraEntries.count { it.nodeId == nodeId && it.slot != null } >= 16) {
+            message = getApplication<Application>().str(R.string.lora_slot_limit)
+            return
+        }
+        val slotName = nextLoraSlot(wf, nodeId, loraAdded) ?: return
+        val key = "$nodeId:$slotName"
+        val synthesized = synthesizedLoraEntries(wf, listOf(key))
+        if (synthesized.isEmpty()) return
+        val entry = synthesized[0]
+        loraAdded = loraAdded + key
+        loraEntries = loraEntries + entry
+        loraEditableKeys = loraEditableKeys + key
+        loraOn = loraOn + (key to true)
+        for (f in entry.strengthFields) {
+            loraStrength = loraStrength + (loraStrengthKey(key, f) to trimNum(entry.strengthDefaults[f] ?: 1.0))
+        }
+        persist()
+    }
+
+    /** 删除添加出来的槽（工作流原有槽只关不删）：从所有 LoRA 状态里摘掉并落盘。 */
+    fun removeLoraSlot(key: String) {
+        if (key !in loraAdded) return
+        loraAdded = loraAdded - key
+        loraEntries = loraEntries.filter { it.key != key }
+        loraEditableKeys = loraEditableKeys - key
+        loraOn = loraOn - key
+        loraFile = loraFile - key
+        loraStrength = loraStrength.filterKeys { sk -> sk.substringBefore('|') != key }
         persist()
     }
 
@@ -897,7 +1197,7 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     c.library.draw("", "", "")
                 }
-                val maxChars = spec?.let { Specs.maxChars(it) } ?: 2000
+        val maxChars = spec?.let { Specs.maxChars(it) } ?: Specs.TEXT_MAX_CHARS
                 setText(key, json.optString("prompt"), maxChars)
                 persist()
             } catch (e: Exception) {
@@ -930,8 +1230,15 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                 }
                 textValues = t
                 // LoRA 开关 / 强度（round16）同属设置页：一并恢复（def 顶层 → 工作流原值）
-                loraOn = resolveLoraOn(loraEntries, null, def)
-                loraStrength = resolveLoraStrength(loraEntries, specs, null, def)
+                // r59：丢掉全部 added 槽，文件名也一并回工作流原值
+                val addedKeys = loraAdded.toSet()
+                loraAdded = emptyList()
+                val kept = loraEntries.filter { it.key !in addedKeys }
+                loraEntries = kept
+                rebuildLoraEditableKeys()
+                loraOn = resolveLoraOn(kept, null, def)
+                loraStrength = resolveLoraStrength(kept, specs, null, def)
+                loraFile = resolveLoraFile(kept, null, def).filterKeys { it in loraEditableKeys }
                 persistNow(boundId)
             } catch (e: Exception) {
                 message = e.message ?: e.javaClass.simpleName
@@ -1299,6 +1606,8 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         val seedRandom = firstRandom?.let { randomOn[Specs.key(it)] ?: Specs.randomDefault(it) } ?: true
         var loraStates: JSONObject? = null
         var loraStrengths: JSONObject? = null
+        var loraFiles: JSONObject? = null
+        var loraAddedKeys: JSONArray? = null
         if (loraEntries.isNotEmpty()) {
             val keys = loraEntries.map { it.key }.toSet()
             val states = JSONObject()
@@ -1313,6 +1622,11 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                     strengths.put(sk, v)
                 }
             }
+            // r59：文件名只带可编辑槽（带 spec 的单加载器走 values）；added 槽列表照传，没文件的提交时自动跳过
+            val files = JSONObject()
+            loraFile.forEach { (k, v) -> if (k in keys && v.isNotBlank()) files.put(k, v) }
+            if (files.length() > 0) loraFiles = files
+            if (loraAdded.isNotEmpty()) loraAddedKeys = JSONArray(loraAdded)
             if (states.length() > 0) loraStates = states
             if (strengths.length() > 0) loraStrengths = strengths
         }
@@ -1331,7 +1645,26 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                     ?.let { getApplication<Application>().workflowLabelStr(it) }.orEmpty(),
             loraStates = loraStates,
             loraStrengths = loraStrengths,
+            loraFiles = loraFiles,
+            loraAdded = loraAddedKeys,
         )
+        // r63：选择器状态（非自定义）→ 提交端按原数字写宽高，不做 align16（768×1368 必须保持 1368，不是 1360）；
+        // 自定义状态不写此键 → 照旧 parseSizes → align16。视频时 resolutionState 为 null。
+        if (resolutionExactFlag(resolutionState)) body.put("kwb_resolution_exact", true)
+        // r65：自带接了线的 ResolutionSelector → 带上接管状态和自定义宽高；提交端非自定义写进选择器节点三个输入，
+        // 自定义只在提交副本里把接到选择器的 width/height 连线换成数字（不写进存盘工作流）。
+        if (resolutionTakeoverNode() != null) {
+            resolutionState?.let { state ->
+                val takeover = resolutionStateToJson(state)
+                sizesSelected.singleOrNull()?.takeIf { it.isNotBlank() }
+                    ?.let { takeover.put(RESOLUTION_TAKEOVER_SIZE_KEY, it) }
+                body.put(RESOLUTION_TAKEOVER_KEY, takeover)
+            }
+        }
+        // r62：内置尺寸兜底生效时把选中的 "WxH" 带到 body 顶层私有键，提交填参（CustomWorkflows）写进落点节点
+        if (builtinSizeFallbackNode() != null) {
+            sizesSelected.singleOrNull()?.takeIf { it.isNotBlank() }?.let { body.put("kwb_fallback_size", it) }
+        }
         val hasImageSpec = specs.any { Specs.type(it) == "file:image" }
         val hasVideoSpec = specs.any { Specs.type(it) == "file:video" }
         if (hasVideoSpec) {
@@ -1605,6 +1938,36 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                 refreshDrawCategories()
             }
         }
+    }
+
+    /**
+     * r58：VM 销毁前兜底刷盘。viewModelScope 在进入 onCleared 前已被取消，
+     * launch 进去不会执行——用 runBlocking 短写（WorkflowStore.locked 走 IO + Mutex，
+     * 纯挂起不占线程，写的是几 KB 的 JSON，主线程阻塞毫秒级）。
+     *
+     * r58.1：与 flushPersist 同一准入条件（确有未落盘编辑 + 表单加载完成）。
+     * r61：准入改看 loadedId（与 flushPersist 同一套 FormPersist 门），落盘走快照；
+     * 注意：androidx 在 onCleared 前先 close bag-of-tags（viewModelScope 连带子 job
+     * 全部取消），这里的 persistJob?.isActive 实际恒为 false——本分支按 owner 要求
+     * 保留作最后防线，正常刷盘由 ON_STOP 的 flushPersist() 完成。
+     */
+    override fun onCleared() {
+        val id = boundId
+        val pending = persistJob?.isActive == true
+        persistJob?.cancel()
+        val snap =
+            if (id != null && FormPersist.shouldFlushNow(id, loadedId, pending, specs.isEmpty())) {
+                snapshotForm(id)
+            } else {
+                null
+            }
+        if (snap != null) {
+            try {
+                runBlocking { writeSnapshot(snap) }
+            } catch (_: Exception) {
+            }
+        }
+        super.onCleared()
     }
 }
 

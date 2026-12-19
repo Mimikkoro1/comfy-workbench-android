@@ -305,19 +305,18 @@ class WorkflowImportModel(app: Application, private val source: Source) {
         val confidence = spec.optString("confidence", "low")
         return WfItem(
             spec = spec,
-            checked = spec.optBoolean("enabled") && type != "file:video",
+            checked = spec.optBoolean("enabled"),
             label = spec.optString("label"),
             tier = spec.optString("tier", "basic").let { if (type == "model") "model" else it },
             nodeTitle = spec.optString("node_title"),
             confidence = confidence,
             type = type,
-            unsupported = type == "file:video",
+            unsupported = false,
         )
     }
 
     fun toggleChecked(index: Int) {
         val it0 = items.getOrNull(index) ?: return
-        if (it0.unsupported) return
         items = items.toMutableList().apply {
             set(index, it0.copy(checked = !it0.checked))
         }

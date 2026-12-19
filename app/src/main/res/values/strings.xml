@@ -71,6 +71,7 @@
     <string name="label_fixed">Fixed</string>
     <string name="label_seed">Seed</string>
     <string name="label_prompt">Prompt</string>
+    <string name="label_positive">Positive prompt</string>
     <string name="label_negative">Negative prompt</string>
     <string name="please_select">Select</string>
     <string name="follow_system">System</string>
@@ -231,6 +232,18 @@
     <string name="builtin_moss_t2i">Moss Text to Image</string>
     <string name="pick_size">Select size</string>
     <string name="size_unset">Using %1$s</string>
+    <string name="res_aspect_ratio">Aspect ratio</string>
+    <string name="res_megapixels">Megapixels</string>
+    <string name="res_multiple">Multiple</string>
+    <string name="res_aspect_square">1:1 (Square)</string>
+    <string name="res_aspect_portrait_photo">2:3 (Portrait Photo)</string>
+    <string name="res_aspect_photo">3:2 (Photo)</string>
+    <string name="res_aspect_portrait_standard">3:4 (Portrait Standard)</string>
+    <string name="res_aspect_standard">4:3 (Standard)</string>
+    <string name="res_aspect_portrait_widescreen">9:16 (Portrait Widescreen)</string>
+    <string name="res_aspect_widescreen">16:9 (Widescreen)</string>
+    <string name="res_aspect_ultrawide">21:9 (Ultrawide)</string>
+    <string name="res_output">Output %1$d × %2$d</string>
     <string name="no_image_yet">No image selected</string>
     <string name="pick_album">From Photos</string>
     <string name="ref_pick_album">Photos</string>
@@ -709,6 +722,13 @@
     <string name="lora_strength_model">Model</string>
     <string name="lora_strength_clip">CLIP</string>
     <string name="lora_strength_invalid">Not a number; the workflow value will be used</string>
+    <!-- r59 power lora -->
+    <string name="lora_add">Add LoRA</string>
+    <string name="lora_remove">Remove</string>
+    <string name="lora_slot_label">LoRA %1$d</string>
+    <string name="lora_slot_limit">Up to 16 LoRA slots per loader</string>
+    <!-- r66 node cards -->
+    <string name="lora_card_after">After %1$s</string>
     <string name="about_gpl_note">Free and open source under GPL-3.0</string>
     <string name="about_quick_start">Show Quick Start again</string>
     <!-- r36 onboarding -->

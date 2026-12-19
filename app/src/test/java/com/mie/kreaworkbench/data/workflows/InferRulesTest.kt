@@ -66,7 +66,7 @@ class InferRulesTest {
         assertEquals("type", "text", extra.optString("type"))
         assertEquals("confidence", "low", extra.optString("confidence"))
         assertFalse("enabled", extra.optBoolean("enabled"))
-        assertEquals("label", "VAELoader · extra", extra.optString("label"))
+        assertEquals("label", "extra", extra.optString("label"))
         // LoraLoader 的 strength_model 数字 → low float
         val wf2 = JSONObject(
             """{"1":{"class_type":"LoraLoader","inputs":{"lora_name":"l.safetensors","strength_model":0.8}}}""",
@@ -90,7 +90,32 @@ class InferRulesTest {
         assertEquals("type", "text", spec.optString("type"))
         assertEquals("confidence", "low", spec.optString("confidence"))
         assertFalse("enabled", spec.optBoolean("enabled"))
-        assertEquals("label", "AusBoss Text · text", spec.optString("label"))
+        assertEquals("label", "text", spec.optString("label"))
+    }
+
+    // ---------- r60：通用兜底 label = 字段名（不再拼「节点标题 · 字段」） ----------
+
+    @Test
+    fun genericFallbackLabelEqualsField() {
+        // bool / 数字 / 普通字符串三类兜底的 label 都只写字段名；节点标题只在 node_title 里，
+        // 由导入页分组头展示，行主标题不重复节点标题。
+        val wf = JSONObject(
+            """{"1":{"class_type":"SomeCustomNode","_meta":{"title":"超长节点标题 Example"},""" +
+                """"inputs":{"flag":true,"steps":20,"ratio":0.7,"note":"hi"}}}""",
+        )
+        val m = specMap(inferSpecs(wf))
+        val boolSpec = m.getValue("1|flag").spec
+        assertEquals("bool type", "bool", boolSpec.optString("type"))
+        assertEquals("bool label", "flag", boolSpec.optString("label"))
+        val intSpec = m.getValue("1|steps").spec
+        assertEquals("int type", "int", intSpec.optString("type"))
+        assertEquals("int label", "steps", intSpec.optString("label"))
+        val floatSpec = m.getValue("1|ratio").spec
+        assertEquals("float type", "float", floatSpec.optString("type"))
+        assertEquals("float label", "ratio", floatSpec.optString("label"))
+        val textSpec = m.getValue("1|note").spec
+        assertEquals("text type", "text", textSpec.optString("type"))
+        assertEquals("text label", "note", textSpec.optString("label"))
     }
 
     // ---------- §4.5 CLIPTextEncode 长度边界 ----------
@@ -194,7 +219,7 @@ class InferRulesTest {
         assertEquals("type", "text", spec.optString("type"))
         assertEquals("confidence", "low", spec.optString("confidence"))
         assertFalse("enabled", spec.optBoolean("enabled"))
-        assertEquals("label", "P · text", spec.optString("label"))
+        assertEquals("label", "text", spec.optString("label"))
     }
 
     // ---------- §4.9 VHS_LoadVideo ----------
@@ -300,5 +325,30 @@ class InferRulesTest {
         assertFalse("steps 不合并", mixed.getValue("1|steps").spec.has("mirror_to"))
         assertTrue("seed 同值合并", mixed.getValue("1|seed").spec.has("mirror_to"))
         assertFalse("2|seed 已合并", mixed.containsKey("2|seed"))
+    }
+
+    // ---------- r59 E：Power Lora Loader 占位输入不暴露 ----------
+
+    @Test
+    fun powerLoraPlaceholdersAreNotExposed() {
+        // owner 的 Krea2 工作流节点 873 形态：头部件 / lora_N 槽 / ➕ Add Lora 空串 / 连线
+        val wf = JSONObject(
+            """{"873":{"class_type":"Power Lora Loader (rgthree)","_meta":{"title":"Main Lora Loader"},""" +
+                """"inputs":{"PowerLoraLoaderHeaderWidget":{"type":"PowerLoraLoaderHeaderWidget"},""" +
+                """"lora_1":{"on":true,"lora":"Krea2\\SkinAndForm_v10.safetensors","strength":1},""" +
+                """"➕ Add Lora":"","model":["867",0]}}}""",
+        )
+        assertTrue("占位按钮 / lora_N 槽都不产生候选", inferSpecs(wf).isEmpty())
+    }
+
+    @Test
+    fun placeholderSpecFilteredAtRuntime() {
+        assertTrue(
+            "➕ 开头的字段是占位按钮",
+            isPlaceholderSpec(JSONObject("""{"node_id":"873","field":"➕ Add Lora","type":"text"}""")),
+        )
+        assertFalse(
+            isPlaceholderSpec(JSONObject("""{"node_id":"1","field":"text","type":"text"}""")),
+        )
     }
 }

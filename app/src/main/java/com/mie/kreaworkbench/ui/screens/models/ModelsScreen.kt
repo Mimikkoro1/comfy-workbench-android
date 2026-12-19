@@ -1,6 +1,7 @@
 package com.mie.kreaworkbench.ui.screens.models
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +61,11 @@ import com.mie.kreaworkbench.ui.screens.custom.SpecRow
 import com.mie.kreaworkbench.ui.locale.knownText
 import com.mie.kreaworkbench.ui.screens.custom.WorkflowEmptyState
 import com.mie.kreaworkbench.data.workflows.Specs
+import com.mie.kreaworkbench.data.workflows.loraLoaderActive
+import com.mie.kreaworkbench.data.workflows.loraSlotNumber
+import com.mie.kreaworkbench.data.workflows.loraUpstreamName
+import com.mie.kreaworkbench.data.workflows.isSamplerNode
+import com.mie.kreaworkbench.data.workflows.samplerCardTitles
 
 /**
  * 「模型和采样」页签 = 当前工作流的设置页：渲染 model/select/int/float/bool 五类 spec，
@@ -143,37 +149,100 @@ fun ModelsScreen(vm: CustomModel = viewModel(), nav: NavModel = viewModel()) {
                     }
                     // 分工路由：模型（type==model）与参数（select/int/float/bool），平铺不折叠；
                     // kwb_gen 的 int（帧数/帧率）在生成页，不进设置页
-                    // 顺序写死：扩散模型 → 文本编码器 → VAE → LoRA → 其它模型。LoRA 额外开关跟在 LoRA 槽后面。
-                    val modelSpecs = vm.specs.filter { Specs.type(it) == "model" }.sortedBy { Specs.modelTier(it) }
+                    // r66：LoRA 不再混在模型卡里；模型卡只留非 LoRA 的模型类 spec。
+                    val wfJson = vm.workflowJson
+                    val modelSpecs = vm.specs
+                        .filter { Specs.type(it) == "model" && vm.loraEntryForSpec(it) == null }
+                        .sortedBy { Specs.modelTier(it) }
                     val modelHead = modelSpecs.filter { Specs.modelTier(it) < 4 }
                     val modelTail = modelSpecs.filter { Specs.modelTier(it) >= 4 }
-                    // LoRA 开关行（round16）：没有对应 model spec 的单加载器（导入时没勾文件字段）+ 所有 Power 槽
-                    val loraExtra = vm.loraEntries.filter { entry -> vm.specs.none { vm.loraEntryForSpec(it) == entry } }
+                    // r66：只显示生效的加载器；按节点分组，节点号数字升序。
+                    val loraCards = if (wfJson == null) emptyList() else {
+                        vm.loraEntries
+                            .filter { loraLoaderActive(wfJson, it.nodeId) }
+                            .groupBy { it.nodeId }
+                            .entries
+                            .sortedWith(compareBy({ it.key.toIntOrNull() ?: Int.MAX_VALUE }, { it.key }))
+                            .map { (nodeId, rows) -> Triple(nodeId, rows, loraUpstreamName(wfJson, nodeId)) }
+                    }
                     // 被自动强度框接管的强度参数不再显示（值照旧写入，提交时被 LoRA 层覆盖）
-                    val paramSpecs = vm.specs.filter {
+                    // r65：接了线的 ResolutionSelector 的 aspect_ratio / megapixels / multiple 已由内置选择器接管，藏显示
+                    val hiddenByResolutionTakeover = vm.resolutionTakeoverHiddenKeys()
+                    val allParamSpecs = vm.specs.filter {
                         Specs.type(it) in setOf("select", "int", "float", "bool") && !it.optBoolean("kwb_gen") &&
-                            Specs.key(it) !in vm.loraManaged
+                            Specs.key(it) !in vm.loraManaged && Specs.key(it) !in hiddenByResolutionTakeover
                     }
-                    if (modelSpecs.isNotEmpty() || loraExtra.isNotEmpty()) {
-                        GlassCard(padding = 12.dp, glassFields = true) {
-                            Text(stringResource(R.string.label_model), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = ImmersiveInk)
-                            Spacer(Modifier.height(4.dp))
-                            // r42：下拉选项还在用本地缓存时提示一句，联网刷新成功后自动消失
-                            if (vm.choicesFromCache) {
-                                Text(stringResource(R.string.choice_cache_stale), fontSize = 11.sp, color = ImmersiveInkMuted)
+                    // r66：采样器参数按主节点分卡；mirror_to 不参与分组，卡内保持原 paramSpecs 顺序。
+                    val samplerCards = if (wfJson == null) emptyList() else {
+                        val grouped = allParamSpecs
+                            .filter { isSamplerNode(wfJson, Specs.nodeId(it)) }
+                            .groupBy { Specs.nodeId(it) }
+                        val ids = grouped.keys.sortedWith(
+                            compareBy({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it }),
+                        )
+                        val titles = samplerCardTitles(wfJson, ids)
+                        ids.map { nodeId -> Triple(nodeId, grouped.getValue(nodeId), titles.getValue(nodeId)) }
+                    }
+                    val paramSpecs = if (wfJson == null) {
+                        allParamSpecs
+                    } else {
+                        allParamSpecs.filterNot { isSamplerNode(wfJson, Specs.nodeId(it)) }
+                    }
+                    val hasModelCard = modelSpecs.isNotEmpty()
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (hasModelCard) {
+                            GlassCard(padding = 12.dp, glassFields = true) {
+                                Text(stringResource(R.string.label_model), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = ImmersiveInk)
                                 Spacer(Modifier.height(4.dp))
+                                // r42：下拉选项还在用本地缓存时提示一句，联网刷新成功后自动消失
+                                if (vm.choicesFromCache) {
+                                    Text(stringResource(R.string.choice_cache_stale), fontSize = 11.sp, color = ImmersiveInkMuted)
+                                    Spacer(Modifier.height(4.dp))
+                                }
+                                modelHead.forEach { spec -> SpecRow(vm, spec, {}, {}) }
+                                modelTail.forEach { spec -> SpecRow(vm, spec, {}, {}) }
                             }
-                            modelHead.forEach { spec -> SpecRow(vm, spec, {}, {}) }
-                            loraExtra.forEach { entry -> LoraToggleRow(vm, entry) }
-                            modelTail.forEach { spec -> SpecRow(vm, spec, {}, {}) }
                         }
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    if (paramSpecs.isNotEmpty()) {
-                        GlassCard(padding = 12.dp, glassFields = true) {
-                            Text(stringResource(R.string.label_params), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = ImmersiveInk)
-                            Spacer(Modifier.height(4.dp))
-                            paramSpecs.forEach { spec -> SpecRow(vm, spec, {}, {}) }
+                        loraCards.forEachIndexed { index, (nodeId, rows, upstreamName) ->
+                            GlassCard(padding = 12.dp, glassFields = true) {
+                                Text(
+                                    stringResource(R.string.lora_card_after, upstreamName),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ImmersiveInk,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                // 模型卡不在时，把缓存提示挂到第一张 LoRA 卡顶部。
+                                if (!hasModelCard && index == 0 && vm.choicesFromCache) {
+                                    Text(stringResource(R.string.choice_cache_stale), fontSize = 11.sp, color = ImmersiveInkMuted)
+                                    Spacer(Modifier.height(4.dp))
+                                }
+                                if (rows.any { it.slot != null }) {
+                                    rows.sortedBy { loraSlotNumber(it.slot) ?: Int.MAX_VALUE }
+                                        .forEach { entry -> LoraToggleRow(vm, entry) }
+                                    TextButton(onClick = { vm.addLoraSlot(nodeId) }) {
+                                        Text(stringResource(R.string.lora_add))
+                                    }
+                                } else {
+                                    val entry = rows.first()
+                                    val spec = vm.specs.firstOrNull { vm.loraEntryForSpec(it)?.key == entry.key }
+                                    if (spec != null) SpecRow(vm, spec, {}, {}) else LoraToggleRow(vm, entry)
+                                }
+                            }
+                        }
+                        if (paramSpecs.isNotEmpty()) {
+                            GlassCard(padding = 12.dp, glassFields = true) {
+                                Text(stringResource(R.string.label_params), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = ImmersiveInk)
+                                Spacer(Modifier.height(4.dp))
+                                paramSpecs.forEach { spec -> SpecRow(vm, spec, {}, {}) }
+                            }
+                        }
+                        samplerCards.forEach { (_, specs, title) ->
+                            GlassCard(padding = 12.dp, glassFields = true) {
+                                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = ImmersiveInk)
+                                Spacer(Modifier.height(4.dp))
+                                specs.forEach { spec -> SpecRow(vm, spec, {}, {}) }
+                            }
                         }
                     }
                     Spacer(Modifier.height(16.dp))

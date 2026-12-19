@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -69,15 +70,18 @@ import coil.request.ImageRequest
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Video
 import com.mie.kreaworkbench.R
-import com.mie.kreaworkbench.data.BUILTIN_SIZES
-import com.mie.kreaworkbench.data.LEGACY_BUILTIN_SIZE_VALUES
-import com.mie.kreaworkbench.data.modelFileName
 import com.mie.kreaworkbench.data.workflows.LoraEntry
 import com.mie.kreaworkbench.data.workflows.ImportedWorkflowMeta
 import com.mie.kreaworkbench.data.workflows.Specs
 import com.mie.kreaworkbench.data.workflows.VIDEO_SIZE_720P
 import com.mie.kreaworkbench.data.workflows.VIDEO_SIZE_SOURCE
+import com.mie.kreaworkbench.data.workflows.RESOLUTION_ASPECT_LABELS
+import com.mie.kreaworkbench.data.workflows.clampResolutionMegapixels
+import com.mie.kreaworkbench.data.workflows.clampResolutionMultiple
+import com.mie.kreaworkbench.data.workflows.officialResolutionSize
+import com.mie.kreaworkbench.data.workflows.parseSizeLiteral
 import com.mie.kreaworkbench.data.workflows.isTextToImageWorkflow
+import com.mie.kreaworkbench.data.workflows.loraSlotNumber
 import com.mie.kreaworkbench.data.workflows.loraStrengthKey
 import com.mie.kreaworkbench.data.workflows.shownHelp
 import com.mie.kreaworkbench.data.workflows.videoSourceWarnLimit
@@ -124,6 +128,8 @@ fun SpecRow(
     onPickVideo: () -> Unit = {},
     onPickVideoGallery: () -> Unit = {},
     allowDraw: Boolean = false,
+    /** r62：显示用标题覆盖（「编辑提示词」多框时传「正向提示词」/ 友好标签 /「提示词」）。 */
+    titleOverride: String? = null,
 ) {
     val key = Specs.key(spec)
     val type = Specs.type(spec)
@@ -136,10 +142,13 @@ fun SpecRow(
     // 警告小字：玻璃上用浅红（和弹窗里的危险色同一支），深底上才看得清
     val errInk = if (glassy) GlassDanger else scheme.error
     val rawLabel = Specs.label(spec)
-    val label = knownText(rawLabel)
+    // r60：主标签字段名优先——旧定义里「节点标题 · 字段」痕迹（node_title 存盘已剥）在显示层还原成字段名，
+    // 用户改名的短名原样显示；与导入页共用 Specs.displayFieldLabel
+    val label = titleOverride ?: knownText(Specs.displayFieldLabel(rawLabel, Specs.field(spec), Specs.nodeTitle(spec)))
     // 提示词卡里的主提示词不再重复显示字段名（导入时自动生成的「节点标题 · prompt」之类），与 Krea2 一致只留卡片标题
     val isMainPrompt = (type == "text" || type == "prompt_pool") && key == vm.mainPromptKey()
     val showLabel = when {
+        titleOverride != null -> true
         cardTitle == null -> true
         cardTitle == R.string.label_prompt && isMainPrompt -> false
         else -> rawLabel != stringZh(cardTitle)
@@ -416,107 +425,9 @@ fun SpecRow(
                 if (vm.outputKind == "video") {
                     VideoSizeRow(vm, spec)
                 } else {
-                // 单选（direct10c）：预设全在一个下拉里，选中即切换不是追加；「自定义」只展开 W×H
-                // 输入框，输入的宽高就是当前尺寸；选中预设后输入框收起并同步成该预设值
-                // 定义里没写 presets，或写的就是旧版内置 9 项（老导入定义）→ 用当前内置列表（新标签 + 9:16）
-                val presets = Specs.sizePresets(spec).takeUnless {
-                    it.isEmpty() || it.map { p -> p.second }.toSet() == LEGACY_BUILTIN_SIZE_VALUES
-                } ?: BUILTIN_SIZES.map { it.label to "${it.width}x${it.height}" }
-                val presetLabels = knownLabels(presets.map { it.first })
-                var customW by remember { mutableStateOf("") }
-                var customH by remember { mutableStateOf("") }
-                var expanded by remember { mutableStateOf(false) }
-                val sel = vm.sizesSelected.singleOrNull()
-                val rawShown = sel?.let { s -> presets.firstOrNull { it.second == s }?.first ?: s }
-                val shown = if (rawShown == null) stringResource(R.string.pick_size) else knownText(rawShown)
-                fun syncInputs(size: String) {
-                    val p = size.split("x", "X", "×")
-                    if (p.size == 2) {
-                        customW = p[0]
-                        customH = p[1]
-                    }
-                }
-                fun applyCustom() {
-                    val w = customW.toIntOrNull() ?: return
-                    val h = customH.toIntOrNull() ?: return
-                    if (w < 16 || h < 16) return
-                    val wc = clamp16(w, Specs.widthRange(spec))
-                    val hc = clamp16(h, Specs.heightRange(spec))
-                    val size = "${wc}x${hc}"
-                    if (size != sel) {
-                        vm.setSize(size)
-                        vm.persist()
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CompactMenuField(
-                        value = shown,
-                        options = presetLabels,
-                        modifier = Modifier.weight(1f),
-                    ) { i ->
-                        presets.getOrNull(i)?.let { (_, v) ->
-                            vm.setSize(v)
-                            vm.persist()
-                            syncInputs(v)
-                            expanded = false
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            if (!expanded && customW.isBlank() && customH.isBlank()) sel?.let(::syncInputs)
-                            expanded = !expanded
-                        },
-                        modifier = Modifier.height(40.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = if (LocalGlassChrome.current) {
-                            ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color.Transparent,
-                                contentColor = ImmersiveInk,
-                            )
-                        } else {
-                            ButtonDefaults.outlinedButtonColors()
-                        },
-                    ) {
-                        Text(stringResource(R.string.label_custom), style = MaterialTheme.typography.labelMedium, color = labelInk, maxLines = 1)
-                    }
-                }
-                AnimatedVisibility(visible = expanded) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(top = 8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = customW,
-                            onValueChange = { customW = it.filter { ch -> ch.isDigit() }.take(4); applyCustom() },
-                            label = { Text(stringResource(R.string.label_width), color = metaInk) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = labelInk),
-                            colors = specFieldColors(),
-                        )
-                        Text("×", color = metaInk)
-                        OutlinedTextField(
-                            value = customH,
-                            onValueChange = { customH = it.filter { ch -> ch.isDigit() }.take(4); applyCustom() },
-                            label = { Text(stringResource(R.string.label_height), color = metaInk) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = labelInk),
-                            colors = specFieldColors(),
-                        )
-                    }
-                }
-                if (sel == null) {
-                    Text(
-                        stringResource(R.string.size_unset, spec.optString("default")),
-                        fontSize = 11.sp,
-                        color = metaInk,
-                    )
-                }
+                    // r63：图片尺寸改为 ComfyUI 官方 ResolutionSelector 同款（比例 + 百万像素 + 对齐倍数），
+                    // 保留「自定义」精确宽高入口；不再使用写死预设下拉。
+                    ResolutionSelectorRow(vm, spec)
                 }
             }
             "file:image" -> {
@@ -657,9 +568,10 @@ private fun strengthLabelRes(field: String, single: Boolean): Int = when {
 }
 
 /**
- * 没有对应 model spec 的 LoRA 开关行（round16）：导入时没勾文件字段的单加载器，以及所有 Power 槽。
- * 第一行标题「LoRA」+ 右侧开关；第二行文件名小字（· 节点标题）；第三行强度行。
- * 关闭时强度行置灰禁用，显示对应提示。除开关外不提供编辑（不选文件）。
+ * 没有对应 model spec 的 LoRA 行（round16 + r59）：导入时没勾文件字段的单加载器，以及所有 Power 槽。
+ * 第一行标题「LoRA」/「LoRA N」（同节点多槽时按槽号）+ 右侧开关；第二行文件下拉（交互对齐
+ * model 行：请选择 / 本机未找到 / 拉取失败退化输入框，r59）；第三行强度行；添加出来的槽带「删除」。
+ * 单加载器文件字段是连线时保持只读「（连线输入）」，不给下拉（连线不能覆盖）。
  */
 @Composable
 fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
@@ -667,12 +579,23 @@ fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
     val glassy = LocalGlassChrome.current
     val labelInk = if (glassy) ImmersiveInk else scheme.onSurface
     val metaInk = if (glassy) ImmersiveInkMuted else scheme.onSurfaceVariant
+    val errInk = if (glassy) GlassDanger else scheme.error
     val on = vm.loraOn[entry.key] ?: entry.defaultOn
     val cd = stringResource(R.string.lora_toggle_cd)
     val linked = stringResource(R.string.lora_linked)
+    val added = entry.key in vm.loraAdded
+    // 同节点有多个槽（含添加出来的）时按槽号显示「LoRA 1」「LoRA 2」；只有一个仍叫「LoRA」
+    val slotCount = vm.loraEntries.count { it.nodeId == entry.nodeId && it.slot != null }
+    val title = if (slotCount >= 2 && entry.slot != null) {
+        stringResource(R.string.lora_slot_label, loraSlotNumber(entry.slot) ?: 0)
+    } else {
+        "LoRA"
+    }
+    // 单加载器且工作流里文件是连线（fileName 空）→ 只读；Power 槽与有文件名的单加载器 → 下拉
+    val fileEditable = entry.slot != null || entry.fileName.isNotBlank()
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("LoRA", style = MaterialTheme.typography.labelLarge, color = labelInk)
+            Text(title, style = MaterialTheme.typography.labelLarge, color = labelInk)
             Spacer(Modifier.weight(1f))
             Switch(
                 checked = on,
@@ -682,14 +605,297 @@ fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
             )
         }
         Spacer(Modifier.height(2.dp))
-        val fileShown = entry.fileName.takeIf { it.isNotBlank() }?.let { modelFileName(it) } ?: linked
-        Text(
-            "$fileShown · ${entry.nodeTitle}",
-            fontSize = 11.sp,
-            color = metaInk,
-        )
+        if (fileEditable) {
+            val value = vm.loraFile[entry.key].orEmpty()
+            val choices = vm.loraChoices
+            val found = value.isNotBlank() && value in choices
+            // 关闭时下拉整体变淡（对齐 model 行），仍可操作
+            val dimMod = if (on) Modifier else Modifier.alpha(0.5f)
+            if (choices.isEmpty()) {
+                // 选项没拉到：可编辑输入框，已填的值原样保留
+                CompactTextField(
+                    value = value,
+                    onValueChange = {
+                        vm.setLoraFile(entry.key, it)
+                        vm.persist()
+                    },
+                    modifier = Modifier.fillMaxWidth().then(dimMod),
+                )
+                if (vm.loraChoicesFailed) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        stringResource(R.string.choices_not_loaded),
+                        fontSize = 11.sp,
+                        color = metaInk,
+                    )
+                }
+            } else {
+                // 空值显示「请选择」；有值但不在本机列表才显示「本机未找到」（整段标红）
+                val please = stringResource(R.string.please_select)
+                val placeholder = if (value.isBlank()) please else stringResource(R.string.model_missing, value)
+                val labels = if (found) choices else listOf(placeholder) + choices
+                CompactMenuField(
+                    value = if (found) value else placeholder,
+                    options = labels,
+                    modifier = Modifier.fillMaxWidth().then(dimMod),
+                    valueColor = if (value.isNotBlank() && !found) errInk else null,
+                ) { i ->
+                    val chosen = if (found) {
+                        choices.getOrNull(i)
+                    } else {
+                        // 第 0 项是占位（请选择/本机未找到），不选
+                        if (i == 0) null else choices.getOrNull(i - 1)
+                    }
+                    chosen?.let {
+                        vm.setLoraFile(entry.key, it)
+                        vm.persist()
+                    }
+                }
+            }
+        } else {
+            Text("$linked · ${entry.nodeTitle}", fontSize = 11.sp, color = metaInk)
+        }
         Spacer(Modifier.height(6.dp))
         LoraStrengthRow(vm, entry, enabled = on)
+        if (added) {
+            TextButton(onClick = { vm.removeLoraSlot(entry.key) }) {
+                Text(stringResource(R.string.lora_remove))
+            }
+        }
+    }
+}
+
+/**
+ * r64：官方英文比例 label → 当前应用语言的显示文案；对不上的值原样显示。
+ * 存档和状态里始终保留官方英文 label，只有界面显示走这里。
+ */
+@Composable
+private fun resolutionAspectDisplayLabel(label: String): String {
+    val res = when (label) {
+        "1:1 (Square)" -> R.string.res_aspect_square
+        "2:3 (Portrait Photo)" -> R.string.res_aspect_portrait_photo
+        "3:2 (Photo)" -> R.string.res_aspect_photo
+        "3:4 (Portrait Standard)" -> R.string.res_aspect_portrait_standard
+        "4:3 (Standard)" -> R.string.res_aspect_standard
+        "9:16 (Portrait Widescreen)" -> R.string.res_aspect_portrait_widescreen
+        "16:9 (Widescreen)" -> R.string.res_aspect_widescreen
+        "21:9 (Ultrawide)" -> R.string.res_aspect_ultrawide
+        else -> null
+    }
+    return if (res != null) stringResource(res) else label
+}
+
+/**
+ * r63：ComfyUI 官方 ResolutionSelector 同款选择器（图片尺寸行）。
+ * 三行参数：aspect_ratio（官方英文 8 项下拉）、megapixels（0.1–16.0，两位小数）、
+ * multiple（8–128，步进 4；默认露出）；一行结果「输出 W × H」实时按官方公式计算。
+ * 「自定义」保留：输入精确宽高即当前尺寸（提交照旧 align16）；处于自定义时三项显示按该宽高反推的值，
+ * 用户改任意一项就切回选择器状态。宽高只在本地算，不往工作流插节点。
+ */
+@Composable
+private fun ResolutionSelectorRow(vm: CustomModel, spec: JSONObject) {
+    val scheme = MaterialTheme.colorScheme
+    val glassy = LocalGlassChrome.current
+    val labelInk = if (glassy) ImmersiveInk else scheme.onSurface
+    val metaInk = if (glassy) ImmersiveInkMuted else scheme.onSurfaceVariant
+    val state = vm.resolutionState
+    if (state == null) {
+        val sel = vm.sizesSelected.singleOrNull()
+        if (sel == null) {
+            Text(
+                stringResource(R.string.size_unset, spec.optString("default")),
+                fontSize = 11.sp,
+                color = metaInk,
+            )
+        }
+        return
+    }
+    val key = Specs.key(spec)
+    val sel = vm.sizesSelected.singleOrNull()
+    val labels = RESOLUTION_ASPECT_LABELS
+    val displayLabels = labels.map { resolutionAspectDisplayLabel(it) }
+    var mpText by remember(key) { mutableStateOf(trimNum(state.megapixels)) }
+    var mulText by remember(key) { mutableStateOf(state.multiple.toString()) }
+    var mpFocused by remember(key) { mutableStateOf(false) }
+    var mulFocused by remember(key) { mutableStateOf(false) }
+    // 外部状态变化（换比例 / 自定义反推 / 恢复存档）时同步输入框文字；正在输入的等价值不打断
+    LaunchedEffect(state.megapixels) {
+        val parsed = mpText.toDoubleOrNull()
+        if (parsed == null || !parsed.isFinite() || clampResolutionMegapixels(parsed) != state.megapixels) {
+            mpText = trimNum(state.megapixels)
+        }
+    }
+    LaunchedEffect(state.multiple) {
+        if (mulText.toIntOrNull() != state.multiple) mulText = state.multiple.toString()
+    }
+    // 失焦时把显示文字归一到当前已夹紧的值（越界输入夹到范围内展示）
+    LaunchedEffect(mpFocused) {
+        if (!mpFocused) vm.resolutionState?.let { mpText = trimNum(it.megapixels) }
+    }
+    LaunchedEffect(mulFocused) {
+        if (!mulFocused) vm.resolutionState?.let { mulText = it.multiple.toString() }
+    }
+
+    Text(stringResource(R.string.res_aspect_ratio), style = MaterialTheme.typography.labelMedium, color = metaInk)
+    Spacer(Modifier.height(4.dp))
+    CompactMenuField(
+        value = resolutionAspectDisplayLabel(state.aspect),
+        options = displayLabels,
+        modifier = Modifier.fillMaxWidth(),
+    ) { i ->
+        labels.getOrNull(i)?.let { vm.setResolutionAspect(it) }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                stringResource(R.string.res_megapixels),
+                style = MaterialTheme.typography.labelMedium,
+                color = metaInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            CompactTextField(
+                value = mpText,
+                onValueChange = { raw ->
+                    val filtered = raw.filter { ch -> ch.isDigit() || ch == '.' }.take(6)
+                    mpText = filtered
+                    val v = filtered.toDoubleOrNull()
+                    if (v != null && v.isFinite()) vm.setResolutionMegapixels(v)
+                },
+                modifier = Modifier.fillMaxWidth().onFocusChanged { mpFocused = it.isFocused },
+                keyboardType = KeyboardType.Decimal,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                stringResource(R.string.res_multiple),
+                style = MaterialTheme.typography.labelMedium,
+                color = metaInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            CompactTextField(
+                value = mulText,
+                onValueChange = { raw ->
+                    val filtered = raw.filter { ch -> ch.isDigit() }.take(3)
+                    mulText = filtered
+                    val v = filtered.toIntOrNull()
+                    if (v != null) vm.setResolutionMultiple(v)
+                },
+                modifier = Modifier.fillMaxWidth().onFocusChanged { mulFocused = it.isFocused },
+                keyboardType = KeyboardType.Number,
+            )
+        }
+    }
+    val outSize = if (state.custom) {
+        parseSizeLiteral(sel) ?: officialResolutionSize(state.aspect, state.megapixels, state.multiple)
+    } else {
+        officialResolutionSize(state.aspect, state.megapixels, state.multiple)
+    }
+
+    var customW by remember(key) { mutableStateOf("") }
+    var customH by remember(key) { mutableStateOf("") }
+    var expanded by remember(key) { mutableStateOf(false) }
+    // 进入自定义状态（包括旧存档迁移成自定义）：展开并回填当前精确宽高
+    LaunchedEffect(state.custom) {
+        if (state.custom) {
+            val parts = sel?.split("x", "X", "×")
+            if (parts != null && parts.size == 2) {
+                customW = parts[0]
+                customH = parts[1]
+                expanded = true
+            }
+        }
+    }
+    fun applyCustom() {
+        val w = customW.toIntOrNull() ?: return
+        val h = customH.toIntOrNull() ?: return
+        if (w < 16 || h < 16) return
+        val wc = clamp16(w, Specs.widthRange(spec))
+        val hc = clamp16(h, Specs.heightRange(spec))
+        val size = "${wc}x${hc}"
+        val cur = vm.resolutionState ?: return
+        if (size != sel || !cur.custom) {
+            vm.setCustomImageSize(size)
+            vm.persist()
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (outSize != null) {
+            Text(
+                stringResource(R.string.res_output, outSize.first, outSize.second),
+                style = MaterialTheme.typography.labelLarge,
+                color = labelInk,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        OutlinedButton(
+            onClick = {
+                if (!expanded && customW.isBlank() && customH.isBlank()) {
+                    val parts = sel?.split("x", "X", "×")
+                    if (parts != null && parts.size == 2) {
+                        customW = parts[0]
+                        customH = parts[1]
+                    }
+                }
+                expanded = !expanded
+            },
+            modifier = Modifier.height(40.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = if (glassy) {
+                ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color.Transparent,
+                    contentColor = ImmersiveInk,
+                )
+            } else {
+                ButtonDefaults.outlinedButtonColors()
+            },
+        ) {
+            Text(stringResource(R.string.label_custom), style = MaterialTheme.typography.labelMedium, color = labelInk, maxLines = 1)
+        }
+    }
+    AnimatedVisibility(visible = expanded) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            OutlinedTextField(
+                value = customW,
+                onValueChange = { customW = it.filter { ch -> ch.isDigit() }.take(4); applyCustom() },
+                label = { Text(stringResource(R.string.label_width), color = metaInk) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = labelInk),
+                colors = specFieldColors(),
+            )
+            Text("×", color = metaInk)
+            OutlinedTextField(
+                value = customH,
+                onValueChange = { customH = it.filter { ch -> ch.isDigit() }.take(4); applyCustom() },
+                label = { Text(stringResource(R.string.label_height), color = metaInk) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = labelInk),
+                colors = specFieldColors(),
+            )
+        }
     }
 }
 
@@ -953,13 +1159,6 @@ private fun RangeHint(spec: JSONObject) {
 }
 
 @Composable
-private fun knownLabels(labels: List<String>): List<String> {
-    val out = ArrayList<String>(labels.size)
-    for (item in labels) out.add(knownText(item))
-    return out
-}
-
-@Composable
 private fun drawCategoryLabels(categories: List<Pair<String, String>>): List<String> {
     val all = stringResource(R.string.label_all)
     val out = ArrayList<String>(categories.size)
@@ -1005,4 +1204,3 @@ private fun specSliderColors() =
 @Composable
 private fun specChipColors() =
     if (LocalGlassChrome.current) glassChipColors() else FilterChipDefaults.filterChipColors()
-

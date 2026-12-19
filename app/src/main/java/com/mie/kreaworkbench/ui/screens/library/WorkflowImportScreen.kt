@@ -67,6 +67,7 @@ import com.mie.kreaworkbench.ui.components.immersiveGlass
 import com.mie.kreaworkbench.ui.components.notify
 import com.mie.kreaworkbench.ui.locale.knownText
 import com.mie.kreaworkbench.ui.locale.str
+import com.mie.kreaworkbench.data.workflows.Specs
 import com.mie.kreaworkbench.ui.theme.isClassic
 import com.mie.kreaworkbench.ui.theme.pageBackground
 import com.mie.kreaworkbench.ui.motion.LocalExtraBottom
@@ -249,12 +250,11 @@ fun WorkflowImportScreen(source: Source, onBack: () -> Unit) {
                                     )
                                     Column(Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            val shownLabel = knownText(item.label)
-                                            val withField = stringResource(R.string.label_with_field, shownLabel, field)
-                                            val name = when {
-                                                item.label.isBlank() || item.label == field -> field
-                                                else -> withField
-                                            }
+                                            // r60：主标题字段名优先——空/等于字段名/「节点标题 · 字段」痕迹都显示字段名，
+                                            // 用户改名的短名原样显示；节点标题只在分组头出现
+                                            val name = knownText(
+                                                Specs.displayFieldLabel(item.label, field, item.nodeTitle),
+                                            )
                                             val confidenceWord = confidenceLabel(item.confidence)
                                             Text(
                                                 name,

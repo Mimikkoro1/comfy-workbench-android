@@ -73,6 +73,11 @@ class GenerationEngine(
     /** r45：任务首次进入终态（success/partial/failed/cancelled，不含 paused）的时刻，供惰性出清。 */
     private val finishedAt = ConcurrentHashMap<String, Long>()
     private val stopFlag = ConcurrentHashMap.newKeySet<String>()
+    /**
+     * r62：已取消的 clientId（用户取消 / 强制结束 / 远端取消时加入）。任务 id 是每次提交新生成的 UUID，
+     * 同 id 不会重新发起；用来在 [put] 兜底，任何迟到的写入都不能把 cancelled 改回非终态。
+     */
+    private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
     /** 用户手动点的重试/继续：允许 ComfyApi 在恢复失败后重新 POST /prompt（自动 reconcile 绝不放行）。 */
     private val manualKicks = ConcurrentHashMap.newKeySet<String>()
     /** 满 10 秒后界面在问，原图上传仍在跑。进度回调据此保持 upload_ask，避免把对话框盖掉。 */
@@ -256,6 +261,7 @@ class GenerationEngine(
     fun cancel(clientId: String) {
         if (clientId.isBlank()) return
         stopFlag.add(clientId)
+        cancelledIds.add(clientId)
         manualKicks.remove(clientId)
         // 先从 running 摘掉：旧协程就算还卡在 connect 上，kick/reconcile 也不会再叠一层
         val job = running.remove(clientId)
@@ -272,6 +278,13 @@ class GenerationEngine(
             discardLocalVideo(clientId)
             // —— 第二步：短超时收尾；卡死的协程不再拖着整条取消流程 ——
             withTimeoutOrNull(CANCEL_JOIN_MS) { job?.join() }
+            // r62：阻塞下载线程可能在这段时间里又写过进度；收尾再确认一次，界面必须停在 cancelled
+            try {
+                if (live[clientId]?.phase != "cancelled" && db.job(clientId)?.state == "cancelled") {
+                    put(liveOf(clientId, "cancelled"))
+                }
+            } catch (_: Exception) {
+            }
             // —— 第三步：撤服务器（断网时撤销必然失败；静默丢弃会在服务端留幽灵任务，
             //     交给定期重试清理：若任务仍为 cancelled 才补撤，避免误删新任务）——
             try {
@@ -312,6 +325,7 @@ class GenerationEngine(
             val remoteIds = ArrayList<String>()
             for (id in ids) {
                 stopFlag.add(id)
+                cancelledIds.add(id)
                 manualKicks.remove(id)
                 uploadAskHold.remove(id)
                 compressRequested.remove(id)
@@ -323,7 +337,11 @@ class GenerationEngine(
                         hasJobId = row.jobId.isNotBlank()
                         row.copy(state = "cancelled", error = "")
                     }
-                    put(liveOf(id, "cancelled"))
+                } catch (_: Exception) {
+                }
+                // r62：不管库写入是否成功、迟到的下载进度是否来过，最终 live 都要停在 cancelled
+                try {
+                    if (live[id]?.phase != "cancelled") put(liveOf(id, "cancelled"))
                 } catch (_: Exception) {
                 }
                 discardLocalVideo(id)
@@ -690,7 +708,10 @@ class GenerationEngine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                put((live[clientId] ?: fromRemote(clientId, job, "downloading")).copy(phase = "downloading", downloadFailed = true, error = appContext.str(R.string.err_video_download, e.message ?: appContext.str(R.string.err_net)), preview = null))
+                // r62：取消也会以普通 IO 异常的形式出来，已取消的任务不能写回「下载失败」
+                if (!isCancelled(clientId)) {
+                    put((live[clientId] ?: fromRemote(clientId, job, "downloading")).copy(phase = "downloading", downloadFailed = true, error = appContext.str(R.string.err_video_download, e.message ?: appContext.str(R.string.err_net)), preview = null))
+                }
                 return false
             }
             // 宽高用真实容器尺寸；取不到就 0（UI 退回 16:9）
@@ -775,13 +796,16 @@ class GenerationEngine(
                 throw e
             } catch (e: Exception) {
                 // r45：下载失败像视频路径一样给出「点击重试」提示；poll 看到 false 会稍后自动重试
-                put(
-                    (live[clientId] ?: fromRemote(clientId, job, "downloading")).copy(
-                        phase = "downloading", downloadFailed = true,
-                        error = appContext.str(R.string.err_image_download, e.message ?: appContext.str(R.string.err_net)),
-                        preview = null,
-                    ),
-                )
+                // r62：取消也会以普通 IO 异常的形式出来，已取消的任务不能写回「下载失败」
+                if (!isCancelled(clientId)) {
+                    put(
+                        (live[clientId] ?: fromRemote(clientId, job, "downloading")).copy(
+                            phase = "downloading", downloadFailed = true,
+                            error = appContext.str(R.string.err_image_download, e.message ?: appContext.str(R.string.err_net)),
+                            preview = null,
+                        ),
+                    )
+                }
                 return false
             }
             // 护栏（direct12）：下载完成却解不出像素（0×0，文件损坏/半截）→ 删文件、不插行、跳过；
@@ -850,6 +874,8 @@ class GenerationEngine(
     }
 
     private fun publishDownload(clientId: String, job: RemoteJob, prog: ByteProgress) {
+        // r62：取消后阻塞读可能还会继续回调进度（含开头的 0 字节）；绝不能再把 cancelled 写回 downloading
+        if (isCancelled(clientId)) return
         val cur = live[clientId] ?: fromRemote(clientId, job, "downloading")
         put(
             cur.copy(
@@ -1380,11 +1406,31 @@ class GenerationEngine(
         )
     }
 
+    /**
+     * r62：任务是否已被取消——停止标记（取消流程收尾前）、内存里的已取消集合、live 已是 cancelled，
+     * 或库里已落 cancelled（取消流程末尾 stopFlag 会被移除，之后以库为准，与 [finishLocal] 同一原则）。
+     */
+    private fun isCancelled(clientId: String): Boolean =
+        clientId in stopFlag || clientId in cancelledIds || live[clientId]?.phase == "cancelled" ||
+            db.job(clientId)?.state == "cancelled"
+
     private fun put(job: LiveJob) {
-        val prev = live[job.clientJobId]
+        val id = job.clientJobId
+        if (job.phase == "cancelled") {
+            cancelledIds.add(id)
+        } else if (dropLiveWriteAfterCancel(
+                job.phase,
+                cancelled = id in cancelledIds || live[id]?.phase == "cancelled",
+                stopped = id in stopFlag,
+            )
+        ) {
+            // r62：迟到的下载进度 / 失败回写不能把 cancelled 改回进行中（任何路径都不行）
+            return
+        }
+        val prev = live[id]
         // r44：phase 没变沿用旧的进入时间（排队多久了）；变了或首次出现记现在
         val next = if (prev != null && prev.phase == job.phase) job.copy(phaseSince = prev.phaseSince) else job
-        live[next.clientJobId] = next
+        live[id] = next
         // r45：首次落到四种终态记时间（回到非终态则清掉——失败后手动重试还能再进来）；paused 不到期
         when (next.phase) {
             "success", "partial", "failed", "cancelled" ->

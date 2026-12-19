@@ -57,18 +57,36 @@ fun isApiWorkflow(json: JSONObject): Boolean {
 // ---------- spec 读取助手（未知键原样保留在 JSONObject 里，只按已知键取值） ----------
 
 object Specs {
+    /** r62：提示词输入上限（旧定义里的 max_chars 小于此值时按此值兜底）。 */
+    const val TEXT_MAX_CHARS = 12000
+
     fun nodeId(o: JSONObject): String = o.optString("node_id")
     fun field(o: JSONObject): String = o.optString("field")
     fun key(o: JSONObject): String = "${nodeId(o)}|${field(o)}"
     fun type(o: JSONObject): String = o.optString("type", "text")
     fun label(o: JSONObject): String = o.optString("label").ifBlank { field(o) }
+    fun nodeTitle(o: JSONObject): String = o.optString("node_title")
     fun tier(o: JSONObject): String = o.optString("tier", "basic")
+
+    /**
+     * r60：行主标题显示规则——参数字段名优先，节点标题只留在导入页分组头。
+     * label 为空 / 等于字段名 / 等于「节点标题 · 字段」/ 以「 · 字段」结尾（导入自动生成的痕迹，
+     * 含 node_title 已被 buildDefinition 剥掉的旧定义）都显示字段名；其余视为用户改名或人工短名，原样显示。
+     * 导入页与生成页共用这一份，旧定义不必重新导入。
+     */
+    fun displayFieldLabel(label: String, field: String, nodeTitle: String = ""): String {
+        val trimmed = label.trim()
+        if (trimmed.isBlank() || trimmed == field) return field
+        if (nodeTitle.isNotBlank() && trimmed == "$nodeTitle · $field") return field
+        if (trimmed.endsWith(" · $field")) return field
+        return trimmed
+    }
 
     /** 模型类 spec 的展示优先级。定义里经常没有 class_type，所以同时看字段名和标签。 */
     fun modelTier(o: JSONObject): Int = modelDisplayOrder(o)
     fun help(o: JSONObject): String = o.optString("help")
     fun exampleKey(o: JSONObject): String = o.optString("example_key")
-    fun maxChars(o: JSONObject): Int = o.optInt("max_chars", 2000)
+    fun maxChars(o: JSONObject): Int = maxOf(o.optInt("max_chars", TEXT_MAX_CHARS), TEXT_MAX_CHARS)
     fun randomDefault(o: JSONObject): Boolean = o.optBoolean("random_default", false)
     fun allowCustom(o: JSONObject): Boolean = o.optBoolean("allow_custom", false)
 
@@ -448,6 +466,67 @@ fun imageSaverNodes(wf: JSONObject): List<String> {
 /** 自动选输出节点：按 imageSaverNodes 的优先级取第一个。 */
 fun pickOutputNode(wf: JSONObject): String = imageSaverNodes(wf).firstOrNull() ?: ""
 
+// ---------- r62：工作流分辨率选择器 / 内置尺寸兜底落点 ----------
+
+/**
+ * r62 / r65：找出所有「接了线」的 ResolutionSelector 节点号：它的输出接到了另一个节点的
+ * width 或 height。按节点号升序（数字优先，非数字排后）。孤立、没接线或只接到其它字段的不算。
+ */
+fun wiredResolutionSelectorNodes(wf: JSONObject): List<String> {
+    val out = ArrayList<String>()
+    val keys = wf.keys()
+    while (keys.hasNext()) {
+        val sid = keys.next()
+        val selector = wf.optJSONObject(sid) ?: continue
+        if (baseClass(selector.optString("class_type")) != "ResolutionSelector") continue
+        var wired = false
+        val consumerKeys = wf.keys()
+        outer@ while (consumerKeys.hasNext()) {
+            val cid = consumerKeys.next()
+            if (cid == sid) continue
+            val inputs = wf.optJSONObject(cid)?.optJSONObject("inputs") ?: continue
+            val inputKeys = inputs.keys()
+            while (inputKeys.hasNext()) {
+                val field = inputKeys.next()
+                if (field != "width" && field != "height") continue
+                val v = inputs.opt(field)
+                if (v is JSONArray && v.length() == 2 && v.opt(0) is String && v.opt(1) is Number &&
+                    v.optString(0) == sid
+                ) {
+                    wired = true
+                    break@outer
+                }
+            }
+        }
+        if (wired) out.add(sid)
+    }
+    return out.sortedWith(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it })
+}
+
+/**
+ * r62：工作流里存在接了线的 ResolutionSelector
+ * → 视为「工作流自带分辨率选择器」（r65 起由内置选择器接管）。
+ * 孤立、没接线的 ResolutionSelector 不算（否则会把唯一能改尺寸的内置控件藏掉）。
+ */
+fun workflowHasResolutionSelector(wf: JSONObject): Boolean = wiredResolutionSelectorNodes(wf).isNotEmpty()
+
+/**
+ * r62：没有 ResolutionSelector 时，找可写字面量 width/height 的尺寸节点：
+ * class 属于 SIZE_LATENT_CLASSES 或 ImageResizeKJv2，且 width、height 都是数字。
+ * 多个时取节点顺序第一个（节点号升序，与 inferSpecs 一致）。找不到返回 null。
+ */
+fun fallbackSizeTarget(wf: JSONObject): String? {
+    val ids = wf.keys().asSequence().toList().sortedBy { it.toIntOrNull() ?: Int.MAX_VALUE }
+    for (nid in ids) {
+        val node = wf.optJSONObject(nid) ?: continue
+        val cls = baseClass(node.optString("class_type"))
+        if (cls !in SIZE_LATENT_CLASSES && cls != "ImageResizeKJv2") continue
+        val inputs = node.optJSONObject("inputs") ?: continue
+        if (inputs.opt("width") is Number && inputs.opt("height") is Number) return nid
+    }
+    return null
+}
+
 // ---------- 路 B：infer_spec 移植 ----------
 
 /** 候选字段：spec JSON 带 runtime 字段（confidence/current_value/node_title/enabled/_merge_key/class_type）。 */
@@ -534,7 +613,7 @@ fun inferSpecs(wf: JSONObject): List<Candidate> {
         val fieldKeys = inputs.keys().asSequence().toList()
         for (field in fieldKeys) {
             val value = inputs.opt(field) ?: continue
-            val spec = inferOne(nid, field, value, classType, nodeTitle, loraFileField)
+            val spec = inferOne(nid, field, value, classType, nodeTitle, loraFileField, wf)
             if (spec != null) {
                 out.add(Candidate(spec, nodeTitle))
             } else if ((field == "seed" || field == "noise_seed") && isLinkValue(value)) {
@@ -676,6 +755,14 @@ private fun sameValue(a: Any?, b: Any?): Boolean = when {
     else -> a?.toString() == b?.toString() && a != null
 }
 
+/**
+ * r59 E：占位按钮 spec（字段名以 ➕ 开头，如 rgthree 的「➕ Add Lora」）——导入推断不再生成；
+ * 运行时过滤是给已导入的旧定义（不要求重导）：不渲染、不进主提示词判定、提交时不写回
+ * （保持工作流原值 ""）。导入推断里「值为 JSONObject 不生成」的另一半在运行时不需要：
+ * 那类输入当年就不会生成 spec。
+ */
+fun isPlaceholderSpec(spec: JSONObject): Boolean = Specs.field(spec).startsWith("➕")
+
 /** 推断单个 input；null = 不该暴露给用户。规则顺序见 PC wizard.infer_spec。
  *  附带运行时键 class_type（buildDefinition 保存时照旧剥离），供路 B combo 升级查 /object_info 用。 */
 private fun inferOne(
@@ -685,7 +772,12 @@ private fun inferOne(
     classType: String,
     nodeTitle: String,
     loraFileField: String? = null,
+    wf: JSONObject? = null,
 ): JSONObject? {
+    // r59 E：前端按钮占位（rgthree 的「➕ Add Lora」等）不是用户可编辑文本；值为 JSONObject 的槽
+    // （Power Lora Loader 的 lora_N、头部件）交给运行时 LoRA 层——两类一律不生成 spec。
+    if (field.startsWith("➕") || value is JSONObject) return null
+
     // 1. 连线引用 [字符串, 整数]
     if (value is JSONArray && value.length() == 2 &&
         value.opt(0) is String && value.opt(1) is Number
@@ -804,7 +896,7 @@ private fun inferOne(
         return base.put("type", "bool").put("default", value)
             .put("confidence", "low").put("current_value", value)
             .put("node_title", nodeTitle).put("enabled", false)
-            .put("label", "${nodeTitle} · $field")
+            .put("label", field)
     }
 
     // 8. 数字（低）：整数 int，小数 float
@@ -815,48 +907,49 @@ private fun inferOne(
         return base.put("type", typ).put("default", def)
             .put("confidence", "low").put("current_value", value)
             .put("node_title", nodeTitle).put("enabled", false)
-            .put("label", "${nodeTitle} · $field")
+            .put("label", field)
     }
 
     // 9/10. 字符串
     if (value is String) {
-        // 9a. 负向提示词：节点标题带 Negative 的 CLIPTextEncode → 独立折叠卡（不能当第二个正向提示词）
-        if (baseClass(classType) == "CLIPTextEncode" && field == "text" &&
-            nodeTitle.contains("negative", ignoreCase = true)
-        ) {
-            return base.put("type", "text").put("default", value)
-                .put("confidence", "high").put("current_value", value)
-                .put("node_title", nodeTitle).put("enabled", true)
-                .put("kwb_negative", true)
-                .put("max_chars", 2000).put("label", "负向提示词")
-                .put("help", "不希望出现的内容；留空则保持工作流原值。")
-        }
-        // 9b. 其它文本编码节点（TextEncodeQwenImage21、TextEncodeQwenImageEdit 等，类名含 TextEncode）：
-        //     negative_prompt 或标题带 Negative 的 prompt → 负向提示词卡
-        val isTextEncode = baseClass(classType).contains("TextEncode", ignoreCase = true)
-        if (isTextEncode && (field == "negative_prompt" ||
-                (field == "prompt" && nodeTitle.contains("negative", ignoreCase = true)))
-        ) {
-            return base.put("type", "text").put("default", value)
-                .put("confidence", "high").put("current_value", value)
-                .put("node_title", nodeTitle).put("enabled", true)
-                .put("kwb_negative", true)
-                .put("max_chars", 2000).put("label", "负向提示词")
-                .put("help", "不希望出现的内容；留空则保持工作流原值。")
-        }
-        if ((classType == "CLIPTextEncode" && field == "text" ||
-                isTextEncode && field == "prompt") && value.length > 20
-        ) {
-            return base.put("type", "prompt_pool").put("default", value)
-                .put("confidence", "medium").put("current_value", value)
-                .put("node_title", nodeTitle).put("enabled", true)
-                .put("max_chars", 2000).put("label", "提示词")
-                .put("help", "描述希望生成的内容、风格与构图。")
+        // r62：按 conditioning 连线判正负向（不再只看节点标题）。可能是提示词的字段：
+        // CLIPTextEncode.text、类名含 TextEncode 的 prompt / negative_prompt，以及连线上游文本节点
+        // （例：PrimitiveStringMultiline.value 接到 CLIPTextEncode.text —— 它能顺着连线追到角色）。
+        val cls = baseClass(classType)
+        val isTextEncode = cls.contains("TextEncode", ignoreCase = true)
+        val isClipText = classType == "CLIPTextEncode" && field == "text"
+        val isEncodePrompt = isTextEncode && field == "prompt"
+        val directPrompt = isClipText || isEncodePrompt || (isTextEncode && field == "negative_prompt")
+        val role = wf?.let { promptRoleOf(it, nid) }
+        if (directPrompt || role != null) {
+            val titleNegative = nodeTitle.contains("negative", ignoreCase = true) ||
+                nodeTitle.contains("负向") || nodeTitle.contains("负面")
+            // r62 B.1/B.2/B.3：negative_prompt / 连线判 NEGATIVE → 负向；连线判 null 才用标题兜底
+            val negative = (isTextEncode && field == "negative_prompt") ||
+                role == PromptRole.NEGATIVE ||
+                (role == null && titleNegative)
+            if (negative) {
+                return base.put("type", "text").put("default", value)
+                    .put("confidence", "high").put("current_value", value)
+                    .put("node_title", nodeTitle).put("enabled", true)
+                    .put("kwb_negative", true)
+                    .put("max_chars", Specs.TEXT_MAX_CHARS).put("label", "负向提示词")
+                    .put("help", "不希望出现的内容；留空则保持工作流原值。")
+            }
+            // r62 B.5：正向长度 > 20 沿用 prompt_pool；≤ 20 但连线判 POSITIVE 也算提示词；
+            // 连线判不出来的短文本保持原样（low text）
+            if (role == PromptRole.POSITIVE || ((isClipText || isEncodePrompt) && value.length > 20)) {
+                return base.put("type", "prompt_pool").put("default", value)
+                    .put("confidence", "medium").put("current_value", value)
+                    .put("node_title", nodeTitle).put("enabled", true)
+                    .put("max_chars", Specs.TEXT_MAX_CHARS).put("label", "提示词")
+                    .put("help", "描述希望生成的内容、风格与构图。")
+            }
         }
         return base.put("type", "text").put("default", value)
             .put("confidence", "low").put("current_value", value)
             .put("node_title", nodeTitle).put("enabled", false)
-            .put("max_chars", 2000).put("label", "${nodeTitle} · $field")
+            .put("max_chars", Specs.TEXT_MAX_CHARS).put("label", field)
     }
     return null
 }
@@ -889,6 +982,178 @@ private fun mergeImageSizes(candidates: List<Candidate>): List<Candidate> {
         merged.add(Candidate(spec, c.nodeName))
     }
     return merged
+}
+
+// ---------- r62：提示词正负向（按连线判断） ----------
+
+enum class PromptRole { POSITIVE, NEGATIVE }
+
+/** 连线角色判定的最大深度（防环）。 */
+private const val PROMPT_ROLE_MAX_DEPTH = 8
+
+/** 节点 node 的哪些输入字段的连线指向 srcId。 */
+private fun fieldsLinkedTo(node: JSONObject, srcId: String): List<String> {
+    val inputs = node.optJSONObject("inputs") ?: return emptyList()
+    val out = ArrayList<String>()
+    val keys = inputs.keys()
+    while (keys.hasNext()) {
+        val field = keys.next()
+        val v = inputs.opt(field)
+        if (v is JSONArray && v.length() == 2 && v.opt(0) is String && v.opt(1) is Number &&
+            v.optString(0) == srcId
+        ) {
+            out.add(field)
+        }
+    }
+    return out
+}
+
+/** srcId 的输出被哪些下游节点的哪些输入引用。 */
+private fun downstreamLinks(wf: JSONObject, srcId: String): List<Pair<String, List<String>>> {
+    val out = ArrayList<Pair<String, List<String>>>()
+    if (srcId.isBlank()) return out
+    val keys = wf.keys()
+    while (keys.hasNext()) {
+        val cid = keys.next()
+        if (cid == srcId) continue
+        val cnode = wf.optJSONObject(cid) ?: continue
+        val fields = fieldsLinkedTo(cnode, srcId)
+        if (fields.isNotEmpty()) out.add(cid to fields)
+    }
+    return out
+}
+
+private fun isPositiveInput(field: String): Boolean = field.startsWith("positive", ignoreCase = true)
+private fun isNegativeInput(field: String): Boolean = field.startsWith("negative", ignoreCase = true)
+private fun isConditioningInput(field: String): Boolean = field.startsWith("conditioning", ignoreCase = true)
+
+/**
+ * 顺着 conditioning 连线往下游走：到达某节点的 negative 输入 → NEGATIVE；到达 positive 输入 → POSITIVE。
+ * 中间节点（ConditioningZeroOut / ControlNet / FluxGuidance 等，输入字段以 conditioning 开头）继续往下追；
+ * 深度上限 8 并记录已访问节点防环。同一节点既追到 positive 又追到 negative（Krea2 的正向经
+ * ConditioningZeroOut 生成空负向）→ 按 POSITIVE。两边都追不到 → null。
+ */
+private fun conditioningRoleOf(
+    wf: JSONObject,
+    nodeId: String,
+    depth: Int,
+    visited: MutableSet<String>,
+): PromptRole? {
+    if (depth > PROMPT_ROLE_MAX_DEPTH) return null
+    if (!visited.add(nodeId)) return null
+    var positive = false
+    var negative = false
+    for ((cid, fields) in downstreamLinks(wf, nodeId)) {
+        var matched = false
+        for (f in fields) {
+            if (isPositiveInput(f)) {
+                positive = true
+                matched = true
+            } else if (isNegativeInput(f)) {
+                negative = true
+                matched = true
+            }
+        }
+        if (positive) return PromptRole.POSITIVE
+        if (matched) continue
+        // 中间节点：只沿 conditioning 方向的输入继续往下追
+        if (fields.any { isConditioningInput(it) }) {
+            when (conditioningRoleOf(wf, cid, depth + 1, visited)) {
+                PromptRole.POSITIVE -> positive = true
+                PromptRole.NEGATIVE -> negative = true
+                null -> {}
+            }
+            if (positive) return PromptRole.POSITIVE
+        }
+    }
+    return when {
+        positive -> PromptRole.POSITIVE
+        negative -> PromptRole.NEGATIVE
+        else -> null
+    }
+}
+
+private fun isTextEncodeClass(cls: String): Boolean = cls.contains("TextEncode", ignoreCase = true)
+
+/**
+ * 提示词文本在上游文本节点而不是编码节点本身时（例：PrimitiveStringMultiline.value →
+ * CLIPTextEncode.text）：只顺着文本字段（字段名含 text/prompt/string）往下游追到文本编码节点，
+ * 再按编码节点的 conditioning 角色判断。深度上限 8 防环；追不到返回 null。
+ */
+private fun textSourceRoleOf(
+    wf: JSONObject,
+    nodeId: String,
+    depth: Int,
+    visited: MutableSet<String>,
+): PromptRole? {
+    if (depth > PROMPT_ROLE_MAX_DEPTH) return null
+    if (!visited.add(nodeId)) return null
+    var positive = false
+    var negative = false
+    for ((cid, fields) in downstreamLinks(wf, nodeId)) {
+        val cnode = wf.optJSONObject(cid) ?: continue
+        val encoder = isTextEncodeClass(baseClass(cnode.optString("class_type")))
+        for (f in fields) {
+            val lower = f.lowercase()
+            val textish = lower.contains("prompt") || lower.contains("text") || lower.contains("string")
+            if (!textish) continue
+            val role = if (encoder) {
+                conditioningRoleOf(wf, cid, depth + 1, HashSet())
+            } else {
+                textSourceRoleOf(wf, cid, depth + 1, visited)
+            }
+            when (role) {
+                PromptRole.POSITIVE -> positive = true
+                PromptRole.NEGATIVE -> negative = true
+                null -> {}
+            }
+            if (positive) return PromptRole.POSITIVE
+        }
+    }
+    return when {
+        positive -> PromptRole.POSITIVE
+        negative -> PromptRole.NEGATIVE
+        else -> null
+    }
+}
+
+/**
+ * r62：顺着 conditioning / 文本连线判断 nodeId 在提示词流里的角色。
+ * 先看本节点（编码节点 / conditioning 节点），追不到再看它是不是上游文本节点。判不出来返回 null。
+ */
+fun promptRoleOf(wf: JSONObject, nodeId: String): PromptRole? {
+    if (nodeId.isBlank() || wf.optJSONObject(nodeId) == null) return null
+    conditioningRoleOf(wf, nodeId, 0, HashSet())?.let { return it }
+    return textSourceRoleOf(wf, nodeId, 0, HashSet())
+}
+
+/**
+ * r62：spec 的正负向。negative_prompt 字段固定负向（Qwen 的正负向在同一个编码节点上，
+ * 节点级角色是 POSITIVE）；其余按节点连线角色，判不出来返回 null。
+ */
+fun specPromptRole(wf: JSONObject, spec: JSONObject): PromptRole? =
+    if (Specs.field(spec) == "negative_prompt") PromptRole.NEGATIVE
+    else promptRoleOf(wf, Specs.nodeId(spec))
+
+/**
+ * r62：已导入工作流的运行时正负向纠正（只改内存，不回写 definition.json）。
+ * 对每个 text / prompt_pool spec 按 workflow.json 的连线重新判角色：
+ * NEGATIVE 且没标 kwb_negative → 复制并补 kwb_negative=true；
+ * POSITIVE 且标了 kwb_negative → 复制并去掉（防止误标）；
+ * 判不出来 → 保持定义原样。负向随后从「编辑提示词」弹窗移到上方「负向提示词」折叠卡。
+ */
+fun correctPromptRoles(specs: List<JSONObject>, wf: JSONObject): List<JSONObject> = specs.map { spec ->
+    val type = Specs.type(spec)
+    if (type != "text" && type != "prompt_pool") return@map spec
+    when (specPromptRole(wf, spec)) {
+        PromptRole.NEGATIVE ->
+            if (spec.optBoolean("kwb_negative")) spec
+            else JSONObject(spec.toString()).put("kwb_negative", true)
+        PromptRole.POSITIVE ->
+            if (!spec.optBoolean("kwb_negative")) spec
+            else JSONObject(spec.toString()).apply { remove("kwb_negative") }
+        null -> spec
+    }
 }
 
 /**
@@ -1070,10 +1335,12 @@ fun withAutoOutputNode(defJson: JSONObject, wfJson: JSONObject): JSONObject {
  */
 fun exportDefinition(defJson: JSONObject, saved: JSONObject): JSONObject {
     val out = JSONObject(defJson.toString())
-    // LoRA 开关 / 强度（round16）：last_values 里的私有键原样拷进导出定义顶层，没有就不动
-    // （保留 def 原有的）。PC 端忽略未知顶层键。
+    // LoRA 开关 / 强度（round16）+ 文件名 / 添加的槽（r59）：last_values 里的私有键原样拷进导出
+    // 定义顶层，没有就不动（保留 def 原有的）。PC 端忽略未知顶层键。
     saved.optJSONObject("kwb_lora_on")?.let { out.put("kwb_lora_on", JSONObject(it.toString())) }
     saved.optJSONObject("kwb_lora_strength")?.let { out.put("kwb_lora_strength", JSONObject(it.toString())) }
+    saved.optJSONObject("kwb_lora_file")?.let { out.put("kwb_lora_file", JSONObject(it.toString())) }
+    saved.optJSONArray("kwb_lora_added")?.let { out.put("kwb_lora_added", JSONArray(it.toString())) }
     val values = saved.optJSONObject("values") ?: JSONObject()
     val randoms = saved.optJSONObject("random") ?: JSONObject()
     val sizes = saved.optJSONArray("sizes")
