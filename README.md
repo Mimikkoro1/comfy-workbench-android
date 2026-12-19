@@ -16,14 +16,15 @@
 
 人不在电脑前，也能用同一套已经调好的工作流出图、图生图、图生视频、反推提示词。
 
-**最新版是 v0.6.0**（相对第一个稳定版 v0.5.0 的体验更新）。更早版本见 [Releases](https://github.com/Mimikkoro1/comfy-workbench-android/releases)。
+**最新版是 v0.7.0**（相对 v0.6.0 的功能和修复更新）。更早版本见 [Releases](https://github.com/Mimikkoro1/comfy-workbench-android/releases)。
 
-## v0.6.0 新在哪
+## v0.7.0 新在哪
 
-- **即时预览（默认关）**：生成页 → 更多设置里打开后，跑图过程中用 ComfyUI 预览帧盖在成品背景上；中间帧只留内存，不进图库。电脑端需 `--preview-method auto`（或能出预览帧的等价参数）
-- **液态玻璃**：沉浸界面换成更透的液态玻璃观感
-- **动画**：优化了页面切换等过渡动画
-- **刷新目录**：抽卡筛选里加了刷新按钮，可强制重拉服端目录
+- **分辨率选择器**：尺寸改成选比例、填百万像素，不再用写死的预设。工作流自带的官方选择器也用这一套
+- **LoRA**：槽位可以换文件、加槽。每个接上模型的加载器单独一张卡，没接模型的不显示
+- **采样器**：每个采样器的参数单独一张卡
+- **提示词上限**：从 2000 字提到 12000 字
+- **修复**：导入时参考视频勾不上；切后台或断线后参数回到旧值；取消下载后卡在「下载中」
 
 ## 它做什么
 
@@ -192,7 +193,7 @@ gradlew.bat assembleRelease
 
 It is not a node editor, and it does not replace the ComfyUI web UI. Graphs stay on the computer. The phone only runs them.
 
-**Latest is v0.6.0** (a polish release on top of the first stable v0.5.0).
+**Latest is v0.7.0** (a feature and fix release on top of v0.6.0).
 
 **Quick start (same Wi-Fi, nothing else to install)**
 
@@ -208,12 +209,13 @@ Your own workflow (advanced): ComfyUI web UI, Workflow menu (File in newer versi
 
 Remote access (Pgyer, IPv6 + DDNS, Tailscale) is only for using it away from home.
 
-**New in v0.6.0** (older releases: [Releases](https://github.com/Mimikkoro1/comfy-workbench-android/releases))
+**New in v0.7.0** (older releases: [Releases](https://github.com/Mimikkoro1/comfy-workbench-android/releases))
 
-- **Live preview (off by default)**: turn it on under Generate → More settings; while a job is running, ComfyUI preview frames cover the finished-image backdrop (memory only, never the gallery). Your PC needs `--preview-method auto` (or equivalent)
-- **Liquid glass**: the immersive UI switches to a clearer liquid-glass look
-- **Animations**: smoother page transitions and related motion polish
-- **Catalog refresh**: the gacha filter sheet adds a refresh control to force-reload the server catalog
+- **Resolution selector**: size is now an aspect ratio plus megapixels, instead of hardcoded presets. Workflows that include the official selector use the same control
+- **LoRA**: slots can change files and add slots. Each loader connected to a model gets its own card; loaders with no model connected are hidden
+- **Samplers**: each sampler's parameters get their own card
+- **Prompt limit**: raised from 2000 to 12000 characters
+- **Fixes**: reference video could not be checked on import; settings reverting after leaving the app or reconnecting; canceling a download left it stuck on "Downloading"
 
 **What it does and doesn't do**
 
