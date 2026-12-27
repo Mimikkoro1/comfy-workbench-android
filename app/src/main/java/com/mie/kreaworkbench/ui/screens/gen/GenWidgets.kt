@@ -111,9 +111,9 @@ import com.mie.kreaworkbench.ui.motion.buzz
 import com.mie.kreaworkbench.ui.motion.pressScale
 import com.mie.kreaworkbench.ui.motion.sharedImage
 import com.mie.kreaworkbench.ui.motion.thumbRequest
-import com.mie.kreaworkbench.ui.theme.DarkBg
 import com.mie.kreaworkbench.ui.theme.LocalIsDark
 import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.photoFallbackBackground
 import com.mie.kreaworkbench.util.VideoThumb
 import java.io.File
 
@@ -761,8 +761,9 @@ private fun HeroStill(shot: HeroShot?, dark: Boolean, pending: Boolean, modifier
         // 浅色主题的亮底叠上 ImmersiveInk 会把字洗白（反推/文本类工作流一片看不清）。
         // dark 参数仍保留给有图分支的调用语义，此处固定 true。
         // r46：经典主题不画三层径向渐变，用深色纯色顶住（压图白字仍要深底）。
-        else -> if (isClassic()) {
-            Box(modifier.fillMaxSize().background(DarkBg))
+        // r70：深底跟当前配色走（蓝仍是原来的 DarkBg）。
+        else -> if (isClassic() || com.mie.kreaworkbench.ui.theme.isPile()) {
+            Box(modifier.fillMaxSize().background(photoFallbackBackground()))
         } else {
             GlassFallback(dark = true, modifier)
         }

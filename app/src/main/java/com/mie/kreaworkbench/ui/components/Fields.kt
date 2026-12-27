@@ -50,6 +50,8 @@ import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.Lucide
 import com.mie.kreaworkbench.R
+import com.mie.kreaworkbench.ui.theme.isPile
+import com.mie.kreaworkbench.ui.theme.pileColors
 
 /** 玻璃底上的下拉：和强度输入框（`CompactTextField` 玻璃态）同一支半透明底，绝不用实心白。
  *  改这里前先看 `GlassControls.kt` 里的 `GlassFieldFill`——两处要一起变，卡里才像同一族控件。 */
@@ -112,26 +114,35 @@ fun CompactMenuField(
     var open by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     val glassy = LocalGlassFields.current
+    val pile = isPile()
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(if (pile) 34.dp else 40.dp)
             .clip(shape)
-            .background(if (glassy) GlassMenuFieldFill else scheme.surfaceBright)
-            .border(
-                1.dp,
-                if (glassy) ImmersiveHairline else scheme.outlineVariant.copy(alpha = 0.5f),
-                shape,
+            .then(
+                if (pile) {
+                    Modifier
+                } else {
+                    Modifier
+                        .background(if (glassy) GlassMenuFieldFill else scheme.surfaceBright)
+                        .border(
+                            1.dp,
+                            if (glassy) ImmersiveHairline else scheme.outlineVariant.copy(alpha = 0.5f),
+                            shape,
+                        )
+                },
             )
             .clickable(enabled = options.isNotEmpty()) { open = true }
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = if (pile) 0.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             value,
             style = MaterialTheme.typography.labelMedium,
-            color = valueColor ?: if (glassy) ImmersiveInk else scheme.onSurface,
+            color = valueColor ?: if (pile) pileColors().ink else if (glassy) ImmersiveInk else scheme.onSurface,
+            fontWeight = if (pile) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -139,7 +150,7 @@ fun CompactMenuField(
         Icon(
             Lucide.ChevronDown,
             null,
-            tint = if (glassy) ImmersiveInkMuted else scheme.onSurfaceVariant,
+            tint = if (pile) pileColors().ink else if (glassy) ImmersiveInkMuted else scheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
         )
     }
@@ -149,6 +160,16 @@ fun CompactMenuField(
             onPick(index)
         }
     }
+}
+
+@Composable
+fun ChoicePickerSheet(
+    options: List<String>,
+    selected: Int,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit,
+) {
+    ChoiceSheet(stringResource(R.string.action_choose), options, selected, onDismiss, onPick)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -247,23 +268,27 @@ fun CompactTextField(
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
     enabled: Boolean = true,
+    placeholder: String = "",
 ) {
     val scheme = MaterialTheme.colorScheme
     val glass = LocalGlassChrome.current
+    val pile = isPile()
     val shape = RoundedCornerShape(12.dp)
     var focused by remember { mutableStateOf(false) }
-    val textColor = if (glass) {
-        if (enabled) ImmersiveInk else ImmersiveInkMuted
-    } else {
-        scheme.onSurface
+    val textColor = when {
+        pile -> if (enabled) pileColors().ink else pileColors().ink.copy(alpha = 0.55f)
+        glass -> if (enabled) ImmersiveInk else ImmersiveInkMuted
+        else -> scheme.onSurface
     }
-    val cursor = if (glass) Color.White else scheme.primary
+    val cursor = if (glass) Color.White else if (pile) pileColors().ink else scheme.primary
     val fill = when {
+        pile -> pileColors().glaze
         glass && !enabled -> Color.White.copy(alpha = 0.04f)
         glass -> Color.White.copy(alpha = 0.08f)
         else -> scheme.surfaceBright
     }
     val stroke = when {
+        pile -> Color.Transparent
         glass && !enabled -> Color.White.copy(alpha = 0.12f)
         glass && focused -> Color.White.copy(alpha = 0.70f)
         glass -> ImmersiveHairline
@@ -285,10 +310,23 @@ fun CompactTextField(
                     .fillMaxSize()
                     .clip(shape)
                     .background(fill)
-                    .border(1.dp, stroke, shape)
+                    .then(if (pile) Modifier else Modifier.border(1.dp, stroke, shape))
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
+                if (value.isEmpty() && placeholder.isNotEmpty()) {
+                    Text(
+                        placeholder,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = when {
+                            pile -> pileColors().ink.copy(alpha = 0.55f)
+                            glass -> ImmersiveInkMuted
+                            else -> scheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 inner()
             }
         },

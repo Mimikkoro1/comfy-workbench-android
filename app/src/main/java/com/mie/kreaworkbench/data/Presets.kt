@@ -40,6 +40,16 @@ fun modelFileName(path: String): String {
     return n.substringAfterLast('/')
 }
 
+/** 叠页展示用：去掉目录前缀和 `.safetensors` 后缀，存盘路径不动。 */
+fun modelDisplayName(path: String): String {
+    val file = modelFileName(path)
+    return if (file.endsWith(".safetensors", ignoreCase = true)) {
+        file.dropLast(".safetensors".length)
+    } else {
+        file
+    }
+}
+
 fun modelFolder(path: String): String {
     val n = path.replace('\\', '/')
     return if ('/' in n) n.substringBeforeLast('/') else ""

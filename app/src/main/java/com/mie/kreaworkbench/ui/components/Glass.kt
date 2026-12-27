@@ -8,7 +8,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeProgressive
@@ -22,7 +22,7 @@ val LocalBlurEnabled = staticCompositionLocalOf { true }
 
 @Composable
 fun Modifier.hazeSourceIfEnabled(): Modifier {
-    if (isClassic()) return this
+    if (solidSkin()) return this
     val state = LocalHazeState.current
     val enabled = LocalBlurEnabled.current && Build.VERSION.SDK_INT >= 31
     if (state == null || !enabled) return this
@@ -38,7 +38,7 @@ fun Modifier.glass(
     fade: HazeProgressive? = null,
     shape: RoundedCornerShape = RoundedCornerShape(0.dp),
 ): Modifier {
-    if (isClassic()) return background(fallback)
+    if (solidSkin()) return background(fallback)
     val state = LocalHazeState.current
     val enabled = LocalBlurEnabled.current && Build.VERSION.SDK_INT >= 31
     if (state == null || !enabled) return background(fallback)

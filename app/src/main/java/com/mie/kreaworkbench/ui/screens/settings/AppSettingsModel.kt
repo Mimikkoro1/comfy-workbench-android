@@ -32,6 +32,7 @@ import com.mie.kreaworkbench.data.settings.ServerHistoryEntry
 import com.mie.kreaworkbench.data.settings.UserSettings
 import com.mie.kreaworkbench.ui.locale.str
 import com.mie.kreaworkbench.ui.theme.ThemeKind
+import com.mie.kreaworkbench.ui.theme.ThemePalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
@@ -441,6 +442,7 @@ class AppSettingsModel(app: Application) : AndroidViewModel(app) {
     fun dynamicColor(on: Boolean) = viewModelScope.launch { c.settings.update { it.copy(dynamicColor = on) } }
     fun amoled(on: Boolean) = viewModelScope.launch { c.settings.update { it.copy(amoled = on) } }
     fun uiStyle(kind: ThemeKind) = viewModelScope.launch { c.settings.update { it.copy(uiStyle = kind.id) } }
+    fun palette(p: ThemePalette) = viewModelScope.launch { c.settings.update { it.copy(palette = p.id) } }
     fun notify(on: Boolean) = viewModelScope.launch { c.settings.update { it.copy(notifyEnabled = on) } }
     fun blur(on: Boolean) = viewModelScope.launch { c.settings.update { it.copy(blurEnabled = on) } }
 

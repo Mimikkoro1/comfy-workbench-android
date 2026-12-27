@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,7 +88,7 @@ import com.mie.kreaworkbench.ui.components.ImmersiveInkMuted
 import com.mie.kreaworkbench.ui.components.LocalOverPhoto
 import com.mie.kreaworkbench.ui.components.ImmersiveShadow
 import com.mie.kreaworkbench.ui.components.LargeBarScaffold
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import com.mie.kreaworkbench.ui.theme.pageBackground
 import com.mie.kreaworkbench.ui.components.LocalToaster
 import com.mie.kreaworkbench.ui.components.glassChipColors
@@ -263,6 +264,9 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (List<Long>, Int) -> Unit, vm: Gal
     val groups = remember(filtered, ctx) {
         filtered.groupBy { dayLabel(it.createdAt, ctx) }.toList()
     }
+    val listState = rememberLazyListState()
+    val groupSizes = remember(groups) { groups.map { it.second.size } }
+    val headerIndices = remember(groupSizes) { galleryGroupHeaderIndices(groupSizes) }
     val toaster = LocalToaster.current
     val layoutDirection = LocalLayoutDirection.current
     // 列表与选中态同步（round18）：删除、缓存淘汰、引擎重下都会让行从列表里消失，
@@ -276,7 +280,7 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (List<Long>, Int) -> Unit, vm: Gal
         // r27.2：共享背景已提到 AppNav 根，图库不再自己挂一份（那样每次进入都会先空一下再解码）。
         // 这里只留深色遮罩：把根背景压暗，白字和玻璃顶栏才站得住；没图时底下就是根背景的兜底渐变。
         // r46：经典主题换实心页底（白字体系随之跟主题）。
-        Box(Modifier.fillMaxSize().background(if (isClassic()) pageBackground() else Color.Black.copy(alpha = 0.62f)))
+        Box(Modifier.fillMaxSize().background(if (solidSkin()) pageBackground() else Color.Black.copy(alpha = 0.62f)))
         LargeBarScaffold(
             title = if (selecting) stringResource(R.string.gallery_selected, selected.size) else stringResource(R.string.title_gallery),
             onBack = { if (selecting) selected = emptySet() else onBack() },
@@ -307,7 +311,12 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (List<Long>, Int) -> Unit, vm: Gal
                     FilterChip(selected = filter == "video", onClick = { filter = "video" }, label = { Text(stringResource(R.string.label_videos)) }, colors = glassChipColors())
                     FilterChip(selected = filter == "fav", onClick = { filter = "fav" }, label = { Text(stringResource(R.string.label_favorites)) }, colors = glassChipColors())
                 }
-                AnimatedContent(targetState = filtered.isEmpty(), label = "gallery-body") { empty ->
+                Box(Modifier.weight(1f).fillMaxSize()) {
+                AnimatedContent(
+                    targetState = filtered.isEmpty(),
+                    label = "gallery-body",
+                    modifier = Modifier.fillMaxSize(),
+                ) { empty ->
                     if (empty) {
                         Text(
                             if (filter == "fav") stringResource(R.string.gallery_empty_favorites) else stringResource(R.string.gallery_empty),
@@ -316,10 +325,12 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (List<Long>, Int) -> Unit, vm: Gal
                         )
                     } else {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize().hazeSourceIfEnabled(),
                             contentPadding = PaddingValues(
                                 start = padding.calculateStartPadding(layoutDirection) + 12.dp,
-                                end = padding.calculateEndPadding(layoutDirection) + 12.dp,
+                                // r74：右侧让出日期圆点条热区，避免抢走右列爱心点击
+                                end = padding.calculateEndPadding(layoutDirection) + 40.dp,
                                 top = 4.dp,
                                 bottom = padding.calculateBottomPadding() + if (selecting) 96.dp else 24.dp,
                             ),
@@ -364,6 +375,15 @@ fun GalleryScreen(onBack: () -> Unit, onOpen: (List<Long>, Int) -> Unit, vm: Gal
                             item { Spacer(Modifier.height(8.dp)) }
                         }
                     }
+                }
+                if (!filtered.isEmpty() && groups.size > 1 && !selecting) {
+                    GalleryDateRail(
+                        labels = groups.map { it.first },
+                        counts = groupSizes,
+                        listState = listState,
+                        headerIndices = headerIndices,
+                    )
+                }
                 }
             }
         }

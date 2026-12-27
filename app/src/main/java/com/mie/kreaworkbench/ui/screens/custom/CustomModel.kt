@@ -39,8 +39,13 @@ import com.mie.kreaworkbench.data.workflows.PromptRole
 import com.mie.kreaworkbench.data.workflows.Specs
 import com.mie.kreaworkbench.data.workflows.VIDEO_SIZE_720P
 import com.mie.kreaworkbench.data.workflows.VIDEO_SIZE_SOURCE
+import com.mie.kreaworkbench.data.workflows.activeLoraTriggers as collectActiveLoraTriggers
+import com.mie.kreaworkbench.data.workflows.applyLoraTriggers
+import com.mie.kreaworkbench.data.workflows.isUsableLoraFile
 import com.mie.kreaworkbench.data.workflows.loraManagedSpecKeys
 import com.mie.kreaworkbench.data.workflows.loraStrengthKey
+import com.mie.kreaworkbench.data.workflows.loraTriggerKey
+import com.mie.kreaworkbench.data.workflows.updateLoraTriggerBinding
 import com.mie.kreaworkbench.data.workflows.loraEntries as loraEntriesOf
 import com.mie.kreaworkbench.data.workflows.isPlaceholderSpec
 import com.mie.kreaworkbench.data.workflows.isTextToImageWorkflow
@@ -117,6 +122,29 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             c.settings.flow.first()
             settingsLoaded = true
+        }
+        viewModelScope.launch {
+            val loaded = c.loraTriggers.load()
+            if (editedTriggerKeys.isEmpty()) {
+                loraTriggers = loaded
+            } else {
+                val merged = loaded.toMutableMap()
+                for (k in editedTriggerKeys) {
+                    val v = loraTriggers[k]
+                    if (v == null) merged.remove(k) else merged[k] = v
+                }
+                loraTriggers = merged
+            }
+            triggersLoaded = true
+            if (triggerDirty) {
+                val snap = loraTriggers
+                val seq = ++triggerWriteSeq
+                try {
+                    c.loraTriggers.save(snap)
+                    if (seq == triggerWriteSeq) triggerDirty = false
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -227,6 +255,14 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         private set
     var loraStrength by mutableStateOf(emptyMap<String, String>()) // strengthKey → 框文本
         private set
+    // r68：全局 LoRA 触发词绑定（按规范化文件名存 filesDir/lora_triggers.json，不随工作流/恢复默认清除）
+    var loraTriggers by mutableStateOf(emptyMap<String, String>())
+        private set
+    private var triggerPersistJob: Job? = null
+    private var triggerDirty = false
+    private var triggersLoaded = false
+    private var triggerWriteSeq = 0L
+    private val editedTriggerKeys = mutableSetOf<String>()
 
     // r59：文件名（entryKey → 文件名；Power 槽 + 没有 model spec 的单加载器；存 last_values 的 kwb_lora_file）
     var loraFile by mutableStateOf(emptyMap<String, String>())
@@ -874,6 +910,7 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                 // 静默：与 bind()/onDefinitionEdited() 的刷盘失败处理一致，不弹 toast
             }
         }
+        flushLoraTriggers()
     }
 
     /** r61：调度/flush/换绑共用的表单快照（调度当下拍文档，写盘不读后来的活内存）。 */
@@ -979,6 +1016,69 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         loraEditableKeys = loraEntries.filter { e ->
             e.slot != null || specs.none { s -> loraEntryForSpec(s) == e }
         }.map { it.key }.toSet()
+    }
+
+    /** r69：按「模型和采样」页从上到下的顺序收集本次要加的 LoRA 触发词列表。 */
+    fun activeLoraTriggers(): List<String> = collectActiveLoraTriggers(
+        wf = workflowJson,
+        entries = loraEntries,
+        loraOn = loraOn,
+        bindings = loraTriggers,
+        fileOf = ::loraFileOf,
+    )
+
+    /** r68：该槽当前选中的 LoRA 文件名（连线输入返回 ""；有 model spec 走 textValues，其余走 loraFile）。 */
+    fun loraFileOf(entry: LoraEntry): String {
+        if (entry.slot == null && entry.fileName.isBlank()) return ""
+        val spec = specs.firstOrNull { loraEntryForSpec(it)?.key == entry.key }
+        return if (spec != null) textValues[Specs.key(spec)].orEmpty()
+        else loraFile[entry.key].orEmpty()
+    }
+
+    /** r68：按 LoRA 文件名读取全局绑定的触发词。 */
+    fun loraTriggerForFile(fileName: String): String {
+        if (!isUsableLoraFile(fileName)) return ""
+        return loraTriggers[loraTriggerKey(fileName)].orEmpty()
+    }
+
+    /** r68：按 LoRA 文件名更新全局触发词绑定（去首尾空白后为空 = 删键），并防抖落盘。 */
+    fun setLoraTrigger(fileName: String, raw: String) {
+        if (!isUsableLoraFile(fileName)) return
+        val key = loraTriggerKey(fileName)
+        if (key.isEmpty()) return
+        val updated = updateLoraTriggerBinding(loraTriggers, fileName, raw)
+        if (updated == loraTriggers) return
+        loraTriggers = updated
+        editedTriggerKeys.add(key)
+        triggerDirty = true
+        triggerPersistJob?.cancel()
+        if (!triggersLoaded) return
+        val snap = loraTriggers
+        val seq = ++triggerWriteSeq
+        triggerPersistJob = viewModelScope.launch {
+            delay(300)
+            try {
+                c.loraTriggers.save(snap)
+                if (seq == triggerWriteSeq) triggerDirty = false
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** r68：离开页面或切后台前立刻把挂起的触发词绑定落盘。 */
+    fun flushLoraTriggers() {
+        if (!triggerDirty) return
+        triggerPersistJob?.cancel()
+        if (!triggersLoaded) return
+        val snap = loraTriggers
+        val seq = ++triggerWriteSeq
+        viewModelScope.launch {
+            try {
+                c.loraTriggers.save(snap)
+                if (seq == triggerWriteSeq) triggerDirty = false
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun setLoraOn(key: String, on: Boolean) {
@@ -1553,6 +1653,7 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     private suspend fun enqueueCurrent(promptOverride: String?, batchOverride: Int?): Boolean {
         val id = boundId ?: return false
         if (workflowJson == null) return false
+        flushLoraTriggers()
         val app = getApplication<Application>()
         // r35：模型槽为空（内置模板的空占位还没选）不排任务——空值会原样发给 ComfyUI，
         // 只能在服务器端报节点验证错误；这里就地拦下，去模型页选一个就行
@@ -1601,6 +1702,23 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         } else {
             mainPrompt()
         }
+        // r69：仅对本次提交副本把生效且开着的 LoRA 触发词拼到主提示词前，不动输入框与存档
+        var finalPrompt = shownPrompt
+        val triggerPromptKey = mainPromptKey()
+        if (triggerPromptKey != null) {
+            val mainSpec = specs.firstOrNull { Specs.key(it) == triggerPromptKey }
+            val merged = applyLoraTriggers(
+                triggers = activeLoraTriggers(),
+                shownPrompt = shownPrompt,
+                defaultPrompt = mainSpec?.let { Specs.defaultText(it) }.orEmpty(),
+                isOverride = promptOverride != null,
+                maxChars = GACHA_PROMPT_CAP,
+            )
+            if (merged != null) {
+                values.put(triggerPromptKey, merged)
+                finalPrompt = merged
+            }
+        }
         val firstRandom = specs.firstOrNull { Specs.type(it) == "int_random" }
         val seed = firstRandom?.let { textValues[Specs.key(it)]?.toLongOrNull() ?: 0L } ?: 0L
         val seedRandom = firstRandom?.let { randomOn[Specs.key(it)] ?: Specs.randomDefault(it) } ?: true
@@ -1633,7 +1751,7 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         val body = buildCustomBody(
             clientId = jobClientId,
             workflowId = id,
-            prompt = shownPrompt,
+            prompt = finalPrompt,
             values = values,
             batch = batchForJob,
             seed = seed,
@@ -1964,6 +2082,14 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         if (snap != null) {
             try {
                 runBlocking { writeSnapshot(snap) }
+            } catch (_: Exception) {
+            }
+        }
+        triggerPersistJob?.cancel()
+        if (triggerDirty && triggersLoaded) {
+            try {
+                c.loraTriggers.saveSync(loraTriggers)
+                triggerDirty = false
             } catch (_: Exception) {
             }
         }

@@ -53,14 +53,19 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.mie.kreaworkbench.KreaApp
 import com.mie.kreaworkbench.R
 import com.mie.kreaworkbench.ui.locale.str
+import com.mie.kreaworkbench.ui.theme.isPile
+import com.mie.kreaworkbench.ui.theme.pileColors
 import kotlinx.coroutines.launch
 
 @Composable
@@ -70,8 +75,11 @@ fun PromptField(
     modifier: Modifier = Modifier,
     placeholder: String = stringResource(R.string.prompt_placeholder),
     minLines: Int = 5,
+    maxLines: Int = minLines,
+    compact: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val pileCompact = compact && isPile()
     // r21：展开入口从「装饰盒内的 48dp 大 IconButton」改为「框内右上角一颗小图标」——
     // 不再占横向空间、不把输入框撑高，多行时贴顶右，文本右侧留 34dp 避免遮字。
     Box {
@@ -81,20 +89,25 @@ fun PromptField(
             modifier = modifier.fillMaxWidth(),
             placeholder = placeholder,
             minLines = minLines,
-            // 固定高度：行数封顶在 minLines，超出在框内滚动，不随打字撑高整页
-            maxLines = minLines,
+            // 固定高度：行数封顶在 maxLines，超出在框内滚动，不随打字撑高整页
+            maxLines = maxLines,
             innerEndPadding = 34.dp,
+            compact = pileCompact,
         )
         Icon(
             Lucide.Maximize2,
             contentDescription = stringResource(R.string.prompt_expand),
-            tint = if (LocalGlassChrome.current) ImmersiveInk else MaterialTheme.colorScheme.primary,
+            tint = when {
+                isPile() -> pileColors().ink
+                LocalGlassChrome.current -> ImmersiveInk
+                else -> MaterialTheme.colorScheme.primary
+            },
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 10.dp, end = 10.dp)
+                .padding(top = if (pileCompact) 1.dp else 10.dp, end = if (pileCompact) 0.dp else 10.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { expanded = true }
-                .padding(8.dp)
+                .padding(if (pileCompact) 4.dp else 8.dp)
                 .size(18.dp),
         )
     }
@@ -213,9 +226,11 @@ private fun FollowingTextField(
     followCursor: Boolean = false,
     // r21：框内右上角叠展开小图标时给文本右侧留白，避免第一行正文被图标遮住
     innerEndPadding: Dp = 0.dp,
+    compact: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val glass = LocalGlassChrome.current
+    val pile = isPile()
     var tfv by remember { mutableStateOf(TextFieldValue(value, TextRange(0))) }
     LaunchedEffect(value) {
         if (value != tfv.text) {
@@ -251,9 +266,21 @@ private fun FollowingTextField(
             unfocusedPlaceholderColor = scheme.onSurfaceVariant,
         )
     }
-    val ink = if (glass) ImmersiveInk else scheme.onSurface
-    val cursor = if (glass) Color.White else scheme.primary
-    val hint = if (glass) ImmersiveInkMuted else scheme.onSurfaceVariant
+    val ink = when {
+        pile -> pileColors().ink
+        glass -> ImmersiveInk
+        else -> scheme.onSurface
+    }
+    val cursor = when {
+        pile -> pileColors().ink
+        glass -> Color.White
+        else -> scheme.primary
+    }
+    val hint = when {
+        pile -> pileColors().ink.copy(alpha = 0.55f)
+        glass -> ImmersiveInkMuted
+        else -> scheme.onSurfaceVariant
+    }
     LaunchedEffect(requestFocus) {
         if (requestFocus) {
             try {
@@ -293,7 +320,20 @@ private fun FollowingTextField(
             .onFocusChanged { state ->
                 if (state.isFocused) scope.launch { requester.bringIntoView() }
             },
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(
+            color = ink,
+            fontWeight = when {
+                compact -> FontWeight.Bold
+                pile -> FontWeight.Bold
+                else -> FontWeight.Normal
+            },
+            fontSize = when {
+                compact -> 17.sp
+                pile -> 17.sp
+                else -> MaterialTheme.typography.bodyLarge.fontSize
+            },
+            lineHeight = if (compact) 23.sp else TextUnit.Unspecified,
+        ),
         cursorBrush = SolidColor(cursor),
         keyboardOptions = KeyboardOptions.Default,
         keyboardActions = KeyboardActions.Default,
@@ -303,29 +343,44 @@ private fun FollowingTextField(
         interactionSource = interaction,
         onTextLayout = cursorLayout ?: {},
         decorationBox = { inner ->
-            OutlinedTextFieldDefaults.DecorationBox(
-                value = tfv.text,
-                visualTransformation = VisualTransformation.None,
-                innerTextField = {
-                    Box(Modifier.padding(end = innerEndPadding)) { inner() }
-                },
-                placeholder = {
-                    Text(placeholder, color = hint, style = MaterialTheme.typography.bodyLarge)
-                },
-                singleLine = false,
-                enabled = true,
-                isError = false,
-                interactionSource = interaction,
-                colors = colors,
-                container = {
-                    OutlinedTextFieldDefaults.Container(
-                        enabled = true,
-                        isError = false,
-                        interactionSource = interaction,
-                        colors = colors,
-                    )
-                },
-            )
+            if (pile) {
+                Box(Modifier.fillMaxWidth().padding(end = innerEndPadding, top = if (compact) 0.dp else 2.dp, bottom = if (compact) 0.dp else 2.dp)) {
+                    if (tfv.text.isEmpty()) {
+                        Text(
+                            placeholder,
+                            color = hint,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = if (compact) 23.sp else TextUnit.Unspecified,
+                        )
+                    }
+                    inner()
+                }
+            } else {
+                OutlinedTextFieldDefaults.DecorationBox(
+                    value = tfv.text,
+                    visualTransformation = VisualTransformation.None,
+                    innerTextField = {
+                        Box(Modifier.padding(end = innerEndPadding)) { inner() }
+                    },
+                    placeholder = {
+                        Text(placeholder, color = hint, style = MaterialTheme.typography.bodyLarge)
+                    },
+                    singleLine = false,
+                    enabled = true,
+                    isError = false,
+                    interactionSource = interaction,
+                    colors = colors,
+                    container = {
+                        OutlinedTextFieldDefaults.Container(
+                            enabled = true,
+                            isError = false,
+                            interactionSource = interaction,
+                            colors = colors,
+                        )
+                    },
+                )
+            }
         },
     )
 }

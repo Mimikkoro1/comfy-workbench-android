@@ -68,7 +68,7 @@ import com.mie.kreaworkbench.ui.components.notify
 import com.mie.kreaworkbench.ui.locale.knownText
 import com.mie.kreaworkbench.ui.locale.str
 import com.mie.kreaworkbench.data.workflows.Specs
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import com.mie.kreaworkbench.ui.theme.pageBackground
 import com.mie.kreaworkbench.ui.motion.LocalExtraBottom
 import org.json.JSONObject
@@ -140,7 +140,7 @@ fun WorkflowImportScreen(source: Source, onBack: () -> Unit) {
 
     val readingFallback = stringResource(R.string.state_reading)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(if (isClassic()) pageBackground() else ImportPageBase).hazeSourceIfEnabled())
+        Box(Modifier.fillMaxSize().background(if (solidSkin()) pageBackground() else ImportPageBase).hazeSourceIfEnabled())
         LargeBarScaffold(
             title = stringResource(R.string.import_config_title),
             onBack = onBack,

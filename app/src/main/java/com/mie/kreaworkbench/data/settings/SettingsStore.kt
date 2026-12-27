@@ -3,6 +3,7 @@ package com.mie.kreaworkbench.data.settings
 import android.content.Context
 import com.mie.kreaworkbench.data.gacha.DEFAULT_ADV_GACHA_URL
 import com.mie.kreaworkbench.ui.theme.ThemeKind
+import com.mie.kreaworkbench.ui.theme.ThemePalette
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -64,6 +65,8 @@ data class UserSettings(
     val blurEnabled: Boolean = true,
     /** r46 界面风格："glass"（默认）/ "classic"；未知值一律回落 glass。 */
     val uiStyle: String = ThemeKind.GLASS.id,
+    /** r70 经典风格的配色 id（ThemePalette）；未知值一律回落 blue。 */
+    val palette: String = ThemePalette.BLUE.id,
     /** 当前工作流 id；"" = 未选中（合法状态，全 App 空状态）。 */
     val currentWorkflow: String = "",
     /** vivo 忽略电池优化的一次性引导只弹一次。 */
@@ -121,6 +124,8 @@ class SettingsStore(private val context: Context) {
     private val kBlur = booleanPreferencesKey("blur")
     // r46 界面风格（glass / classic）
     private val kUiStyle = stringPreferencesKey("ui_style")
+    // r70 经典风格的配色
+    private val kPalette = stringPreferencesKey("palette")
     private val kWorkflow = stringPreferencesKey("current_workflow")
     private val kBatteryHint = booleanPreferencesKey("battery_hint")
     private val kOnboarded = booleanPreferencesKey("onboarded")
@@ -187,6 +192,7 @@ class SettingsStore(private val context: Context) {
             amoled = p[kAmoled] ?: false,
             blurEnabled = p[kBlur] ?: true,
             uiStyle = p[kUiStyle] ?: ThemeKind.GLASS.id,
+            palette = p[kPalette] ?: ThemePalette.BLUE.id,
             currentWorkflow = p[kWorkflow] ?: "",
             batteryHintShown = p[kBatteryHint] ?: false,
             onboarded = p[kOnboarded] ?: false,
@@ -354,6 +360,7 @@ class SettingsStore(private val context: Context) {
             p[kAmoled] = next.amoled
             p[kBlur] = next.blurEnabled
             p[kUiStyle] = next.uiStyle
+            p[kPalette] = next.palette
             p[kWorkflow] = next.currentWorkflow
             p[kBatteryHint] = next.batteryHintShown
             p[kOnboarded] = next.onboarded

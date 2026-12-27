@@ -81,8 +81,11 @@ import com.mie.kreaworkbench.data.workflows.clampResolutionMultiple
 import com.mie.kreaworkbench.data.workflows.officialResolutionSize
 import com.mie.kreaworkbench.data.workflows.parseSizeLiteral
 import com.mie.kreaworkbench.data.workflows.isTextToImageWorkflow
+import com.mie.kreaworkbench.data.workflows.isUsableLoraFile
 import com.mie.kreaworkbench.data.workflows.loraSlotNumber
 import com.mie.kreaworkbench.data.workflows.loraStrengthKey
+import com.mie.kreaworkbench.data.workflows.loraTriggerKey
+import com.mie.kreaworkbench.data.workflows.sanitizeLoraTriggerInput
 import com.mie.kreaworkbench.data.workflows.shownHelp
 import com.mie.kreaworkbench.data.workflows.videoSourceWarnLimit
 import com.mie.kreaworkbench.ui.components.CompactMenuField
@@ -348,6 +351,8 @@ fun SpecRow(
                 if (loraEntry != null) {
                     Spacer(Modifier.height(6.dp))
                     LoraStrengthRow(vm, loraEntry, enabled = loraOn)
+                    Spacer(Modifier.height(6.dp))
+                    LoraTriggerRow(vm, vm.loraFileOf(loraEntry))
                 }
             }
             "int" -> {
@@ -559,6 +564,44 @@ fun LoraStrengthRow(vm: CustomModel, entry: LoraEntry, enabled: Boolean) {
     }
 }
 
+/**
+ * r68：LoRA 触发词输入框，放在强度行下面。
+ * 绑定按 LoRA 文件名全局保存；开关关闭仍可编辑，当前无文件/None/连线输入时禁用。
+ */
+@Composable
+private fun LoraTriggerRow(vm: CustomModel, fileName: String) {
+    val scheme = MaterialTheme.colorScheme
+    val metaInk = if (LocalGlassChrome.current) ImmersiveInkMuted else scheme.onSurfaceVariant
+    val usable = isUsableLoraFile(fileName)
+    val fileKey = if (usable) loraTriggerKey(fileName) else ""
+    val stored = if (usable) vm.loraTriggerForFile(fileName) else ""
+    var draft by remember(fileKey) { mutableStateOf(stored) }
+    LaunchedEffect(fileKey, stored) {
+        if (draft.trim() != stored) {
+            draft = stored
+        }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            stringResource(R.string.lora_trigger_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = metaInk,
+        )
+        Spacer(Modifier.height(4.dp))
+        CompactTextField(
+            value = if (usable) draft else "",
+            onValueChange = { raw ->
+                val cleaned = sanitizeLoraTriggerInput(raw)
+                draft = cleaned
+                vm.setLoraTrigger(fileName, cleaned)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = usable,
+            placeholder = if (usable) "" else stringResource(R.string.lora_trigger_need_file),
+        )
+    }
+}
+
 /** 强度框的小标签：只有一框时一律「强度」；多框时模型 / CLIP 分开。 */
 private fun strengthLabelRes(field: String, single: Boolean): Int = when {
     single -> R.string.lora_strength
@@ -657,6 +700,8 @@ fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
         }
         Spacer(Modifier.height(6.dp))
         LoraStrengthRow(vm, entry, enabled = on)
+        Spacer(Modifier.height(6.dp))
+        LoraTriggerRow(vm, vm.loraFileOf(entry))
         if (added) {
             TextButton(onClick = { vm.removeLoraSlot(entry.key) }) {
                 Text(stringResource(R.string.lora_remove))

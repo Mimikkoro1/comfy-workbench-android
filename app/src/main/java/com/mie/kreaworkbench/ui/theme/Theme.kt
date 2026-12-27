@@ -51,6 +51,23 @@ val LocalThemeKind = staticCompositionLocalOf { ThemeKind.GLASS }
 @ReadOnlyComposable
 fun isClassic(): Boolean = LocalThemeKind.current == ThemeKind.CLASSIC
 
+@Composable
+@ReadOnlyComposable
+fun isPile(): Boolean = LocalThemeKind.current == ThemeKind.PILE
+
+/** 经典与叠页都走实心底/主题字色；毛玻璃仍是原来的沉浸白字。 */
+@Composable
+@ReadOnlyComposable
+fun solidSkin(): Boolean = isClassic() || isPile()
+
+/** r70 当前生效的经典配色，由 KreaTheme 提供；毛玻璃或动态取色生效时是 BLUE。 */
+val LocalPalette = staticCompositionLocalOf { ThemePalette.BLUE }
+
+/** 经典下无图时垫在白字后面的深底：取当前配色的深色页底，不看浅/深模式。 */
+@Composable
+@ReadOnlyComposable
+fun photoFallbackBackground(): Color = paletteScheme(LocalPalette.current, dark = true).background
+
 val KreaShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
@@ -61,7 +78,7 @@ val KreaShapes = Shapes(
 
 val KreaTypography = Typography()
 
-private val LightColors = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = Blue,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFD6E3FF),
@@ -100,7 +117,7 @@ private val LightColors = lightColorScheme(
     surfaceTint = Blue,
 )
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = BlueDark,
     onPrimary = Color(0xFF001B44),
     primaryContainer = Color(0xFF1E3F8A),
@@ -154,18 +171,20 @@ fun KreaTheme(
     mode: String,
     dynamicColor: Boolean = false,
     amoled: Boolean = false,
+    palette: ThemePalette = ThemePalette.BLUE,
     content: @Composable () -> Unit,
 ) {
     val dark = themeIsDark(mode, isSystemInDarkTheme())
     val ctx = LocalContext.current
+    val pile = LocalThemeKind.current == ThemeKind.PILE
+    val dynamic = !pile && dynamicColor && Build.VERSION.SDK_INT >= 31
+    val pileColors = if (pile) pilePalette(dark, amoled) else PileLight
     val base = when {
-        dynamicColor && Build.VERSION.SDK_INT >= 31 -> {
-            if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        }
-        dark -> DarkColors
-        else -> LightColors
+        pile -> pileScheme(dark, amoled)
+        dynamic -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        else -> paletteScheme(palette, dark)
     }
-    val scheme = if (dark && amoled) {
+    val scheme = if (!pile && dark && amoled) {
         base.copy(
             background = Color.Black,
             surface = Color.Black,
@@ -175,9 +194,11 @@ fun KreaTheme(
     } else {
         base
     }
-    SystemBarAppearance(dark)
+    SystemBarAppearance(dark, navigationDark = dark || pile)
     CompositionLocalProvider(
         LocalIsDark provides dark,
+        LocalPalette provides (if (dynamic) ThemePalette.BLUE else palette),
+        LocalPileColors provides pileColors,
         LocalOverscrollFactory provides null,
     ) {
         MaterialExpressiveTheme(
@@ -200,16 +221,16 @@ fun KreaTheme(
 }
 
 @Composable
-fun SystemBarAppearance(dark: Boolean) {
+fun SystemBarAppearance(dark: Boolean, navigationDark: Boolean = dark) {
     val view = LocalView.current
     if (view.isInEditMode) return
     val window = (view.context as? Activity)?.window ?: return
-    DisposableEffect(dark) {
+    DisposableEffect(dark, navigationDark) {
         val c = WindowCompat.getInsetsController(window, view)
         val oldS = c.isAppearanceLightStatusBars
         val oldN = c.isAppearanceLightNavigationBars
         c.isAppearanceLightStatusBars = !dark
-        c.isAppearanceLightNavigationBars = !dark
+        c.isAppearanceLightNavigationBars = !navigationDark
         onDispose {
             c.isAppearanceLightStatusBars = oldS
             c.isAppearanceLightNavigationBars = oldN

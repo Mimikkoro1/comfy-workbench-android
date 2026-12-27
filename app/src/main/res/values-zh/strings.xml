@@ -81,8 +81,22 @@
     <string name="settings_style">界面风格</string>
     <string name="style_glass">毛玻璃</string>
     <string name="style_classic">经典</string>
+    <string name="style_pile">叠页</string>
+    <string name="pile_tab_settings">设置</string>
+    <string name="pile_tab_look">界面</string>
+    <string name="pile_tab_display">显示</string>
+    <string name="pile_tab_sample">采样</string>
+    <string name="pile_tab_lora">LoRA %1$d/%2$d</string>
+    <string name="pile_tab_gallery">图库 %1$d</string>
+    <string name="pile_param_steps">步数</string>
+    <string name="pile_param_cfg">CFG</string>
     <string name="theme_light">浅色</string>
     <string name="theme_dark">深色</string>
+    <string name="settings_palette">配色</string>
+    <string name="palette_blue">蓝</string>
+    <string name="palette_darkroom">暗房</string>
+    <string name="palette_sakura">樱粉</string>
+    <string name="palette_lilac">淡紫</string>
     <string name="settings_language">语言</string>
     <string name="language_restart_title">切换语言</string>
     <string name="language_restart_body">需要重启应用才能生效。</string>
@@ -727,6 +741,9 @@
     <string name="lora_remove">删除</string>
     <string name="lora_slot_label">LoRA %1$d</string>
     <string name="lora_slot_limit">每个加载器最多 16 个 LoRA 槽</string>
+    <!-- r68 lora triggers -->
+    <string name="lora_trigger_label">触发词</string>
+    <string name="lora_trigger_need_file">先选 LoRA</string>
     <!-- r66 node cards -->
     <string name="lora_card_after">接在 %1$s 之后</string>
     <string name="about_gpl_note">本应用基于 GPL-3.0 协议免费开源</string>
@@ -753,4 +770,6 @@
     <string name="onboarding_skip_body">服务器配置和工作流选择还没做完。可以先进入，稍后在「设置 › 关于」里重新打开快速开始。</string>
     <string name="onboarding_skip_stay">继续配置</string>
     <string name="onboarding_skip_go">仍要进入</string>
+    <string name="gallery_date_count">%1$d 张</string>
+    <string name="gallery_date_rail">按日期跳转</string>
 </resources>

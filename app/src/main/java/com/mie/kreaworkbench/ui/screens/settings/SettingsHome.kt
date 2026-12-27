@@ -43,7 +43,7 @@ import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Lucide
 import com.mie.kreaworkbench.BuildConfig
 import com.mie.kreaworkbench.R
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import com.mie.kreaworkbench.ui.components.formatBytes
 import com.mie.kreaworkbench.ui.locale.AppLocale
 import com.mie.kreaworkbench.ui.components.CacheManagementSheet
@@ -108,7 +108,7 @@ fun SettingsHome(onAbout: () -> Unit, vm: AppSettingsModel = viewModel(), nav: N
     val cacheStatus = if (vm.usageLoaded.value) stringResource(R.string.status_cache, formatBytes(vm.usage.value)) else ""
 
     // r29：整页进玻璃语境——分组入口画成半透明玻璃条、标题/副文/箭头走白字系。
-    CompositionLocalProvider(LocalGlassChrome provides !isClassic()) {
+    CompositionLocalProvider(LocalGlassChrome provides !solidSkin()) {
         Column(Modifier.fillMaxSize()) {
             ScreenHeader(stringResource(R.string.title_settings), ink = ImmersiveInk)
             Column(

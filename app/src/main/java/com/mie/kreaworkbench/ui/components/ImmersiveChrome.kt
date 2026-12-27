@@ -19,15 +19,15 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 
 /** 压在大图上的控件：固定暗底、白字白图标。不跟主题色，也不跟图片取色。 */
 val ImmersiveGlassFallback: Color
     @Composable @ReadOnlyComposable
-    get() = if (isClassic()) MaterialTheme.colorScheme.surfaceBright else Color.Black.copy(alpha = 0.58f)
+    get() = if (solidSkin()) MaterialTheme.colorScheme.surfaceBright else Color.Black.copy(alpha = 0.58f)
 val ImmersiveGlassTint: Color
     @Composable @ReadOnlyComposable
-    get() = if (isClassic()) MaterialTheme.colorScheme.surfaceBright else Color.Black.copy(alpha = 0.22f)
+    get() = if (solidSkin()) MaterialTheme.colorScheme.surfaceBright else Color.Black.copy(alpha = 0.22f)
 val ImmersiveInk: Color
     @Composable @ReadOnlyComposable
     get() = if (themedInk()) MaterialTheme.colorScheme.onSurface else Color.White
@@ -52,7 +52,7 @@ val ImmersiveShadow: Shadow
 /** 经典主题下压在实心面上时字色跟主题；直接压在大图/黑底上时仍是白字。毛玻璃下永远 false。 */
 @Composable
 @ReadOnlyComposable
-internal fun themedInk(): Boolean = isClassic() && !LocalOverPhoto.current
+internal fun themedInk(): Boolean = solidSkin() && !LocalOverPhoto.current
 
 /** 经典主题里「直接压在大图上」的子树（生成页沉浸态、看图页）由根部 provide true；面内部 provide 回 false。 */
 val LocalOverPhoto = staticCompositionLocalOf { false }

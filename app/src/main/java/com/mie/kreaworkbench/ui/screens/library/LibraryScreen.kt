@@ -70,7 +70,8 @@ import com.mie.kreaworkbench.ui.components.GlassCard
 import com.mie.kreaworkbench.ui.components.GlassDanger
 import com.mie.kreaworkbench.ui.components.ImmersiveInk
 import com.mie.kreaworkbench.ui.components.ImmersiveInkMuted
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.isPile
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import com.mie.kreaworkbench.ui.components.LocalToaster
 import com.mie.kreaworkbench.ui.components.ScreenHeader
 import com.mie.kreaworkbench.ui.components.glassTextFieldColors
@@ -163,6 +164,25 @@ fun LibraryScreen(vm: LibraryModel = viewModel(), nav: NavModel = viewModel()) {
     val editableIds = vm.editableIds
 
     // r28：压在共享背景上，标题和卡片内文字都走白字体系（玻璃卡由 GlassCard 提供）。
+    if (isPile()) {
+        PileLibraryPage(
+            s = s,
+            libs = libs,
+            currentId = currentId,
+            imported = imported,
+            deletedBuiltins = deletedBuiltins,
+            wfImporting = vm.wfImporting,
+            importing = vm.importing,
+            onImportWorkflow = { pickWorkflow.launch(arrayOf("application/json", "*/*")) },
+            onImportLibrary = { pick.launch(arrayOf("*/*")) },
+            onShowExample = { showExample = true },
+            onSetWorkflow = { vm.setWorkflow(it) },
+            onSetLibrary = { vm.setCurrent(it) },
+            onWorkflowMenu = { wfMenu = it },
+            onLibraryMenu = { libMenu = it },
+            onShowDeletedBuiltins = { showDeletedBuiltins = true },
+        )
+    } else {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(stringResource(R.string.tab_library), ink = ImmersiveInk)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -269,10 +289,10 @@ fun LibraryScreen(vm: LibraryModel = viewModel(), nav: NavModel = viewModel()) {
                                     Box(
                                         Modifier
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(if (isClassic()) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.22f))
+                                            .background(if (solidSkin()) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.22f))
                                             .padding(horizontal = 6.dp, vertical = 2.dp),
                                     ) {
-                                        Text(stringResource(R.string.badge_current), fontSize = 10.sp, color = if (isClassic()) MaterialTheme.colorScheme.onPrimaryContainer else ImmersiveInk, fontWeight = FontWeight.Bold)
+                                        Text(stringResource(R.string.badge_current), fontSize = 10.sp, color = if (solidSkin()) MaterialTheme.colorScheme.onPrimaryContainer else ImmersiveInk, fontWeight = FontWeight.Bold)
                                     }
                                     Spacer(Modifier.size(6.dp))
                                 }
@@ -298,6 +318,7 @@ fun LibraryScreen(vm: LibraryModel = viewModel(), nav: NavModel = viewModel()) {
             }
             Spacer(Modifier.height(16.dp + LocalExtraBottom.current))
         }
+    }
     }
 
     confirmDeleteLib?.let { lib ->
@@ -720,10 +741,10 @@ private fun WorkflowRow(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (isClassic()) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.22f))
+                    .background(if (solidSkin()) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.22f))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
-                Text(stringResource(R.string.badge_current), fontSize = 10.sp, color = if (isClassic()) MaterialTheme.colorScheme.onPrimaryContainer else ImmersiveInk, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.badge_current), fontSize = 10.sp, color = if (solidSkin()) MaterialTheme.colorScheme.onPrimaryContainer else ImmersiveInk, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.size(6.dp))
         }

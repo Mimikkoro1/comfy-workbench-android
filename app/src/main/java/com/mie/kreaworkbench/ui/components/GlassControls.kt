@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.mie.kreaworkbench.ui.theme.cardBorder
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 
 /** 玻璃弹层里为 true。模型和采样页不包这层，控件保持原来的配色。 */
 val LocalGlassChrome = staticCompositionLocalOf { false }
@@ -52,7 +52,7 @@ private val GlassFieldStroke = Color.White.copy(alpha = 0.70f)
 
 @Composable
 fun glassColorScheme(): ColorScheme {
-    if (isClassic()) return MaterialTheme.colorScheme
+    if (solidSkin()) return MaterialTheme.colorScheme
     val scheme = MaterialTheme.colorScheme
     return scheme.copy(
         primary = Color.White,
@@ -79,7 +79,7 @@ fun glassColorScheme(): ColorScheme {
 
 @Composable
 fun glassTextFieldColors() =
-    if (isClassic()) {
+    if (solidSkin()) {
         OutlinedTextFieldDefaults.colors()
     } else {
         OutlinedTextFieldDefaults.colors(
@@ -149,7 +149,7 @@ fun GlassCard(
     // 传 true 才点亮；不传时**继承外层**，别把页面级的 true 又打回 false
     // （模型采样页就是整页 provider(true)，卡里再 provide false 会让下拉变回白胶囊）。
     val fields = glassFields || LocalGlassFields.current
-    val classic = isClassic()
+    val classic = solidSkin()
     CompositionLocalProvider(
         LocalContentColor provides if (classic) MaterialTheme.colorScheme.onSurface else ImmersiveInk,
         LocalGlassChrome provides !classic,
@@ -178,7 +178,7 @@ fun GlassCard(
 
 @Composable
 fun glassSwitchColors() =
-    if (isClassic()) {
+    if (solidSkin()) {
         SwitchDefaults.colors()
     } else {
         SwitchDefaults.colors(
@@ -198,7 +198,7 @@ fun glassSwitchColors() =
 
 @Composable
 fun glassSliderColors() =
-    if (isClassic()) {
+    if (solidSkin()) {
         SliderDefaults.colors()
     } else {
         SliderDefaults.colors(
@@ -214,7 +214,7 @@ fun glassSliderColors() =
 /** 玻璃底上的勾选框：白勾黑底、未选是半透明白描边，不再是一块实心底。 */
 @Composable
 fun glassCheckboxColors() =
-    if (isClassic()) {
+    if (solidSkin()) {
         CheckboxDefaults.colors()
     } else {
         CheckboxDefaults.colors(
@@ -228,7 +228,7 @@ fun glassCheckboxColors() =
 
 @Composable
 fun glassToggleButtonColors() =
-    if (isClassic()) {
+    if (solidSkin()) {
         ToggleButtonDefaults.toggleButtonColors()
     } else {
         ToggleButtonDefaults.toggleButtonColors(
@@ -241,7 +241,7 @@ fun glassToggleButtonColors() =
 
 @Composable
 fun glassChipColors() =
-    if (isClassic()) {
+    if (solidSkin()) {
         FilterChipDefaults.filterChipColors()
     } else {
         FilterChipDefaults.filterChipColors(

@@ -186,3 +186,9 @@ fun pickProgressJob(jobs: List<LiveJob>, mode: String? = null): LiveJob? {
         ?: active.firstOrNull { it.phase == "queued" }
         ?: active.firstOrNull()
 }
+
+/** r74：即时预览专用。只认正在跑或正在下载的任务，新入队的 submitting/uploading/queued 不参与。 */
+fun pickLivePreviewJob(jobs: List<LiveJob>, mode: String? = null): LiveJob? {
+    val scoped = if (mode == null) jobs else jobs.filter { it.mode == mode }
+    return scoped.firstOrNull { it.phase == "running" || it.phase == "downloading" }
+}

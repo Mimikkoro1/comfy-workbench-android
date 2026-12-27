@@ -81,8 +81,22 @@
     <string name="settings_style">Style</string>
     <string name="style_glass">Glass</string>
     <string name="style_classic">Classic</string>
+    <string name="style_pile">Pile</string>
+    <string name="pile_tab_settings">Settings</string>
+    <string name="pile_tab_look">Look</string>
+    <string name="pile_tab_display">Display</string>
+    <string name="pile_tab_sample">Sampling</string>
+    <string name="pile_tab_lora">LoRA %1$d/%2$d</string>
+    <string name="pile_tab_gallery">Gallery %1$d</string>
+    <string name="pile_param_steps">Steps</string>
+    <string name="pile_param_cfg">CFG</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="settings_palette">Palette</string>
+    <string name="palette_blue">Blue</string>
+    <string name="palette_darkroom">Darkroom</string>
+    <string name="palette_sakura">Sakura</string>
+    <string name="palette_lilac">Lilac</string>
     <string name="settings_language">Language</string>
     <string name="language_restart_title">Change language</string>
     <string name="language_restart_body">The app needs to restart to apply this.</string>
@@ -727,6 +741,9 @@
     <string name="lora_remove">Remove</string>
     <string name="lora_slot_label">LoRA %1$d</string>
     <string name="lora_slot_limit">Up to 16 LoRA slots per loader</string>
+    <!-- r68 lora triggers -->
+    <string name="lora_trigger_label">Trigger words</string>
+    <string name="lora_trigger_need_file">Select a LoRA first</string>
     <!-- r66 node cards -->
     <string name="lora_card_after">After %1$s</string>
     <string name="about_gpl_note">Free and open source under GPL-3.0</string>
@@ -753,4 +770,6 @@
     <string name="onboarding_skip_body">Server setup and workflow selection aren\'t finished yet. You can go in now and reopen Quick Start later from Settings › About.</string>
     <string name="onboarding_skip_stay">Keep setting up</string>
     <string name="onboarding_skip_go">Enter anyway</string>
+    <string name="gallery_date_count">%1$d</string>
+    <string name="gallery_date_rail">Jump by date</string>
 </resources>

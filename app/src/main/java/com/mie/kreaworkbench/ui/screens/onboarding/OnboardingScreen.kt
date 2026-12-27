@@ -44,7 +44,7 @@ import com.composables.icons.lucide.Lucide
 import com.mie.kreaworkbench.R
 import com.mie.kreaworkbench.data.discovery.LanScanner
 import com.mie.kreaworkbench.ui.components.ImmersiveHairline
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import com.mie.kreaworkbench.ui.theme.pageBackground
 import com.mie.kreaworkbench.ui.components.ImmersiveInk
 import com.mie.kreaworkbench.ui.components.ImmersiveInkMuted
@@ -77,7 +77,7 @@ fun OnboardingScreen(
     val context = LocalContext.current
     val lanOk = remember { LanScanner.available(context) }
     // r46：经典主题换实心页底，白字体系随之跟主题。
-    Box(Modifier.fillMaxSize().background(if (isClassic()) pageBackground() else Color.Black.copy(alpha = 0.72f))) {
+    Box(Modifier.fillMaxSize().background(if (solidSkin()) pageBackground() else Color.Black.copy(alpha = 0.72f))) {
         Column(
             Modifier
                 .fillMaxSize()

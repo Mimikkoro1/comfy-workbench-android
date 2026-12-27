@@ -7,8 +7,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.EyeOff
@@ -72,7 +77,11 @@ import com.mie.kreaworkbench.data.net.urlTargetsLocalNetwork
 import com.mie.kreaworkbench.data.workflows.isTextToImageWorkflow
 import com.mie.kreaworkbench.data.workflows.outputKindOf
 import com.mie.kreaworkbench.ui.locale.AppLocale
+import com.mie.kreaworkbench.data.settings.UserSettings
 import com.mie.kreaworkbench.ui.components.CardGroup
+import com.mie.kreaworkbench.ui.components.PileChip
+import com.mie.kreaworkbench.ui.components.PileSheet
+import com.mie.kreaworkbench.ui.components.PileSwitchRow
 import com.mie.kreaworkbench.ui.components.GlassAlertDialog
 import com.mie.kreaworkbench.ui.components.GlassCard
 import com.mie.kreaworkbench.ui.components.GlassDanger
@@ -98,9 +107,13 @@ import com.mie.kreaworkbench.ui.motion.LocalExtraBottom
 import com.mie.kreaworkbench.ui.theme.AppearanceRow
 import com.mie.kreaworkbench.ui.theme.LocalIsDark
 import com.mie.kreaworkbench.ui.theme.ThemeKind
+import com.mie.kreaworkbench.ui.theme.ThemePalette
 import com.mie.kreaworkbench.ui.theme.appearanceRows
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.isPile
 import com.mie.kreaworkbench.ui.theme.pageBackground
+import com.mie.kreaworkbench.ui.theme.solidSkin
+import com.mie.kreaworkbench.ui.theme.resolvePalette
+import com.mie.kreaworkbench.ui.theme.pileColors
 import com.mie.kreaworkbench.ui.theme.resolveThemeKind
 import com.mie.kreaworkbench.util.BatteryKeep
 import kotlinx.coroutines.Dispatchers
@@ -124,7 +137,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun SettingsPageVeil(): Color =
-    if (isClassic()) {
+    if (solidSkin()) {
         pageBackground()
     } else if (LocalIsDark.current) Color.Black.copy(alpha = 0.48f) else Color.Black.copy(alpha = 0.52f)
 
@@ -137,7 +150,7 @@ internal fun SettingsPageScaffold(
 ) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(SettingsPageVeil()))
-        CompositionLocalProvider(LocalGlassChrome provides !isClassic()) {
+        CompositionLocalProvider(LocalGlassChrome provides !solidSkin()) {
             LargeBarScaffold(
                 title = title,
                 onBack = onBack,
@@ -700,14 +713,25 @@ fun BackgroundPage(onBack: () -> Unit, vm: AppSettingsModel = viewModel()) {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearancePage(onBack: () -> Unit, vm: AppSettingsModel = viewModel()) {
     val s by vm.settings.collectAsState()
     val context = LocalContext.current
     var pendingLang by remember { mutableStateOf<String?>(null) }
     val kind = resolveThemeKind(s.uiStyle)
-    val rows = appearanceRows(kind, Build.VERSION.SDK_INT)
+    val palette = resolvePalette(s.palette)
+    val rows = appearanceRows(kind, Build.VERSION.SDK_INT, s.dynamicColor)
+    if (isPile()) {
+        PileAppearancePage(
+            s = s,
+            kind = kind,
+            pendingLang = pendingLang,
+            onPendingLang = { pendingLang = it },
+            onBack = onBack,
+            vm = vm,
+        )
+    } else {
     SettingsPageScaffold(title = stringResource(R.string.group_look), onBack = onBack) { padding ->
         Column(
             Modifier
@@ -725,10 +749,11 @@ fun AppearancePage(onBack: () -> Unit, vm: AppSettingsModel = viewModel()) {
                             onClick = null,
                             headline = { Text(stringResource(R.string.settings_style)) },
                             supporting = {
-                                Row {
+                                FlowRow {
                                     listOf(
                                         ThemeKind.GLASS to stringResource(R.string.style_glass),
                                         ThemeKind.CLASSIC to stringResource(R.string.style_classic),
+                                        ThemeKind.PILE to stringResource(R.string.style_pile),
                                     ).forEach { (id, label) ->
                                         FilterChip(
                                             selected = kind == id,
@@ -756,6 +781,31 @@ fun AppearancePage(onBack: () -> Unit, vm: AppSettingsModel = viewModel()) {
                                         FilterChip(
                                             selected = s.themeMode == id,
                                             onClick = { vm.theme(id) },
+                                            label = { Text(label) },
+                                            modifier = Modifier.padding(end = 8.dp, top = 4.dp),
+                                            colors = glassChipColors(),
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                        AppearanceRow.PALETTE -> GroupedItem(
+                            index = index,
+                            count = rows.size,
+                            onClick = null,
+                            headline = { Text(stringResource(R.string.settings_palette)) },
+                            supporting = {
+                                // 四个 chip 在英文或窄屏下一行放不下，允许折行。
+                                FlowRow {
+                                    listOf(
+                                        ThemePalette.BLUE to stringResource(R.string.palette_blue),
+                                        ThemePalette.DARKROOM to stringResource(R.string.palette_darkroom),
+                                        ThemePalette.SAKURA to stringResource(R.string.palette_sakura),
+                                        ThemePalette.LILAC to stringResource(R.string.palette_lilac),
+                                    ).forEach { (id, label) ->
+                                        FilterChip(
+                                            selected = palette == id,
+                                            onClick = { vm.palette(id) },
                                             label = { Text(label) },
                                             modifier = Modifier.padding(end = 8.dp, top = 4.dp),
                                             colors = glassChipColors(),
@@ -841,6 +891,7 @@ fun AppearancePage(onBack: () -> Unit, vm: AppSettingsModel = viewModel()) {
             }
             Spacer(Modifier.height(24.dp + LocalExtraBottom.current))
         }
+    }
     }
     val chosen = pendingLang
     if (chosen != null) {
@@ -1137,6 +1188,92 @@ private fun HistoryMenuButton(
                         onPick(id)
                     },
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PileAppearancePage(
+    s: UserSettings,
+    kind: ThemeKind,
+    pendingLang: String?,
+    onPendingLang: (String?) -> Unit,
+    onBack: () -> Unit,
+    vm: AppSettingsModel,
+) {
+    val context = LocalContext.current
+    val colors = pileColors()
+    val tags = AppLocale.languageTagOrNull(context)
+        ?: AppCompatDelegate.getApplicationLocales().toLanguageTags()
+    val lang = when {
+        tags.startsWith("zh") -> "zh"
+        tags.startsWith("en") -> "en"
+        else -> "system"
+    }
+    Column(Modifier.fillMaxSize().background(colors.page)) {
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Lucide.ArrowLeft, contentDescription = stringResource(R.string.action_back), tint = colors.ink)
+            }
+            Text(
+                stringResource(R.string.group_look),
+                color = colors.ink,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        com.mie.kreaworkbench.ui.components.PileDeck(
+            modifier = Modifier.weight(1f),
+            lastFill = true,
+        ) {
+            PileSheet(stringResource(R.string.pile_tab_look), colors.coral, 16.dp, deep = colors.coralDeep) {
+                Text(stringResource(R.string.settings_style), color = colors.ink, fontWeight = FontWeight.Bold)
+                FlowRow(Modifier.padding(top = 8.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        ThemeKind.GLASS to stringResource(R.string.style_glass),
+                        ThemeKind.CLASSIC to stringResource(R.string.style_classic),
+                        ThemeKind.PILE to stringResource(R.string.style_pile),
+                    ).forEach { (id, label) ->
+                        PileChip(label, kind == id, onClick = { vm.uiStyle(id) })
+                    }
+                }
+                Text(stringResource(R.string.settings_theme), color = colors.ink, fontWeight = FontWeight.Bold)
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "light" to stringResource(R.string.theme_light),
+                        "dark" to stringResource(R.string.theme_dark),
+                        "system" to stringResource(R.string.follow_system),
+                    ).forEach { (id, label) ->
+                        PileChip(label, s.themeMode == id, onClick = { vm.theme(id) })
+                    }
+                }
+            }
+            PileSheet(stringResource(R.string.settings_language), colors.yellow, 129.dp, deep = colors.yellowDeep) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "system" to stringResource(R.string.follow_system),
+                        "zh" to "中文",
+                        "en" to "English",
+                    ).forEach { (id, label) ->
+                        PileChip(label, lang == id, onClick = { if (id != lang) onPendingLang(id) })
+                    }
+                }
+            }
+            PileSheet(
+                stringResource(R.string.pile_tab_display),
+                colors.mint,
+                242.dp,
+                deep = colors.mintDeep,
+                fill = true,
+                bottomPad = LocalExtraBottom.current,
+            ) {
+                PileSwitchRow(stringResource(R.string.settings_amoled), s.amoled) { vm.amoled(it) }
             }
         }
     }

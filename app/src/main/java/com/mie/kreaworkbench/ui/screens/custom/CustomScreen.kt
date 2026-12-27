@@ -126,6 +126,7 @@ import com.mie.kreaworkbench.ui.motion.JobHaptics
 import com.mie.kreaworkbench.ui.motion.LocalExtraBottom
 import com.mie.kreaworkbench.ui.motion.buzz
 import com.mie.kreaworkbench.service.jobProgress
+import com.mie.kreaworkbench.service.pickLivePreviewJob
 import com.mie.kreaworkbench.service.pickProgressJob
 import com.mie.kreaworkbench.ui.screens.gen.AssetStack
 import com.mie.kreaworkbench.ui.screens.gen.BatchPicker
@@ -136,6 +137,7 @@ import com.mie.kreaworkbench.ui.screens.gen.capsuleHint
 import com.mie.kreaworkbench.ui.screens.gen.capsuleStatus
 import com.mie.kreaworkbench.ui.theme.PhotoBackdrop
 import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.isPile
 import com.mie.kreaworkbench.ui.theme.PhotoOnBackdrop
 import com.mie.kreaworkbench.ui.theme.SystemBarAppearance
 import org.json.JSONObject
@@ -189,6 +191,8 @@ fun CustomScreen(
     // firstOrNull{非终态} 会先命中 queued，把仍在跑的 running 进度盖成「排队中」。
     // r51：选取规则抽到 service.pickProgressJob，与 AppNav 根背景预览盖层共用同一条。
     val progressJob = pickProgressJob(mine)
+    // r74：叠页即时预览只跟正在跑/下载的任务，入队中的新任务不抢预览帧
+    val livePreviewJob = pickLivePreviewJob(mine)
     // 进度跟的之外还有几个在排队（跑一张时再点生成的场景），供底栏给短提示
     // （排队不是终态，对 mine 直接计数与旧的 active 过滤等价）
     val queuedExtra = if (progressJob != null) mine.count { it.clientJobId != progressJob.clientJobId && it.phase == "queued" } else 0
@@ -324,6 +328,71 @@ fun CustomScreen(
     val catShown = if (vm.drawCat.isBlank()) stringResource(R.string.label_all) else knownText(vm.drawCat)
     val libraryLine = if (poolNow == null) catShown else stringResource(R.string.draw_library_line, catShown, poolNow)
 
+    if (isPile()) {
+        val generating = progressJob != null
+        val bar = progressJob?.jobProgress()
+        val canEnqueue = !vm.submitting && !overLimit && !vm.loading
+        PileCustomPage(
+            vm = vm,
+            prompts = prompts,
+            negatives = negatives,
+            images = images,
+            videos = videos,
+            media = media,
+            summary = summary,
+            gachaOn = gachaOn,
+            drawKey = drawKey,
+            libraryLine = libraryLine,
+            livePreview = livePreviewJob?.preview,
+            livePreviewOn = s.livePreviewEnabled,
+            failedLine = failedJob?.line(LocalContext.current),
+            generate = com.mie.kreaworkbench.ui.components.PileGenerateUi(
+                generating = generating,
+                label = if (vm.submitting) stringResource(R.string.state_submitting) else stringResource(R.string.action_generate),
+                status = progressJob?.let { capsuleStatus(it, queuedExtra, LocalContext.current) }.orEmpty(),
+                fraction = bar?.bar ?: -1f,
+                enabled = !vm.loading && (generating || canEnqueue),
+                dimmed = !generating && !canEnqueue,
+                onClick = {
+                    val job = progressJob
+                    if (job?.phase == "paused") {
+                        vm.resume(job.clientJobId)
+                    } else if (job?.phase == "downloading" && job.downloadFailed) {
+                        vm.retryDownload(job.clientJobId)
+                    } else if (job?.phase == "queued") {
+                        cancelAsk = true
+                    } else if (canEnqueue) {
+                        val app = vm.getApplication<android.app.Application>()
+                        val need = Build.VERSION.SDK_INT >= 33 && s.notifyEnabled &&
+                            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (need) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.generateFromButton()
+                    }
+                },
+                onLongClick = if (generating) {
+                    {
+                        haptic.buzz(HapticFeedbackType.LongPress)
+                        cancelAsk = true
+                    }
+                } else {
+                    null
+                },
+            ),
+            chromeVisible = chromeVisible,
+            imeVisible = imeVisible,
+            onGallery = onGallery,
+            onPickImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onPickGallery = { sheet = true },
+            onPickVideo = { pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+            onPickVideoGallery = { videoSheet = true },
+            onOpenLibrary = { libraryOpen = true },
+            onOpenFilters = { filtersOpen = true },
+            onOpenTemp = { tempOpen = true },
+            onMore = { paramsOpen = true },
+            onLivePreview = { vm.setLivePreview(it) },
+            gachaSummary = if (gachaOn) advGachaSummary(vm, s) else "",
+            tempPrompt = vm.tempPrompt,
+        )
+    } else {
     if (onPhoto) SystemBarAppearance(dark = true)
     Column(Modifier.fillMaxSize()) {
         StatusScrim(active = onPhoto)
@@ -579,6 +648,7 @@ fun CustomScreen(
             }
         }
         }
+    }
     }
 
     // 满 10 秒且上传还在跑：继续 / 压缩。上传已经失败：压缩 / 取消。点外面分别等于继续、取消。
@@ -899,6 +969,37 @@ fun CustomScreen(
                 )
                 if (textToImage) {
                     AdvGachaSettings(vm, s, onAskEnable = { gachaGuide = true })
+                }
+                if (isPile() && negatives.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard {
+                        Text(stringResource(R.string.label_negative), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = ImmersiveInk)
+                        negatives.forEach { spec ->
+                            SpecRow(
+                                vm, spec,
+                                { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                { sheet = true },
+                                cardTitle = R.string.label_negative,
+                            )
+                        }
+                    }
+                }
+                if (isPile() && (images.isNotEmpty() || videos.isNotEmpty())) {
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard {
+                        images.forEach { spec ->
+                            SpecRow(vm, spec, { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, { sheet = true })
+                        }
+                        videos.forEach { spec ->
+                            SpecRow(
+                                vm, spec,
+                                { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                { sheet = true },
+                                onPickVideo = { pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                                onPickVideoGallery = { videoSheet = true },
+                            )
+                        }
+                    }
                 }
                 // r51：「即时预览」开关从外观页挪到这里（生成页齿轮 → 更多设置），
                 // 默认关、存储键（live_preview）不变，只是换位置。无解释小字（界面文案规矩）。

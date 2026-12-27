@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -66,10 +67,13 @@ import com.mie.kreaworkbench.R
 import com.mie.kreaworkbench.KreaApp
 import com.mie.kreaworkbench.data.net.urlTargetsLocalNetwork
 import com.mie.kreaworkbench.data.settings.UserSettings
-import com.mie.kreaworkbench.service.pickProgressJob
+import com.mie.kreaworkbench.service.pickLivePreviewJob
 import com.mie.kreaworkbench.data.workflows.ImportedWorkflowMeta
 import com.mie.kreaworkbench.ui.components.AppTab
 import com.mie.kreaworkbench.ui.components.BottomDock
+import com.mie.kreaworkbench.ui.components.LocalPileGenBridge
+import com.mie.kreaworkbench.ui.components.PileBottomDock
+import com.mie.kreaworkbench.ui.components.PileGenBridge
 import com.mie.kreaworkbench.ui.components.ChromeFade
 import com.mie.kreaworkbench.ui.components.GlassAlertDialog
 import com.mie.kreaworkbench.ui.components.GlassHostOverlay
@@ -90,8 +94,10 @@ import com.mie.kreaworkbench.ui.screens.custom.CustomScreen
 import com.mie.kreaworkbench.ui.screens.custom.WorkflowEmptyState
 import com.mie.kreaworkbench.ui.screens.gen.ImmersiveBackdrop
 import com.mie.kreaworkbench.ui.theme.LocalIsDark
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.isPile
 import com.mie.kreaworkbench.ui.theme.pageBackground
+import com.mie.kreaworkbench.ui.theme.pileColors
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import com.mie.kreaworkbench.ui.screens.library.LibraryEditorScreen
 import com.mie.kreaworkbench.ui.screens.library.LibraryScreen
 import com.mie.kreaworkbench.ui.screens.library.Source
@@ -225,11 +231,12 @@ fun AppNav(nav: NavModel) {
     // 真机看着还是素皮；现在跟设置 tab 一样透背景 + 薄纱。
     // 导入、词库编辑仍不显示，避免编辑长文本时背后有图。
     // 看图页也挂着（被它自己的黑底盖住）：进/出看图页的淡入淡出期间不会突然露出窗口白底。
+    val pile = isPile()
     val showRootBackdrop = when (scene) {
         Scene.Home, Scene.Gallery, is Scene.Viewer,
         Scene.About, Scene.SettingsConnection, Scene.SettingsBackground, Scene.SettingsAppearance,
         Scene.SettingsFeedback,
-        -> true
+        -> !pile || scene is Scene.Viewer
         else -> false
     }
 
@@ -256,7 +263,7 @@ fun AppNav(nav: NavModel) {
     // 中间帧只过内存，不进图库/相册/磁盘/HeroBackdropCache。
     val liveJobs by navApp.container.engine.snapshot.collectAsState()
     val livePreviewFrame: Bitmap? = if (bootSettings.livePreviewEnabled) {
-        pickProgressJob(liveJobs, mode = "custom")
+        pickLivePreviewJob(liveJobs, mode = "custom")
             ?.takeIf { it.phase == "running" || it.phase == "downloading" }?.preview
     } else {
         null
@@ -369,9 +376,11 @@ fun AppNav(nav: NavModel) {
         // 会把生成页壁纸透出来。两端都是「整页实心」的场景（设置/库/模型等一级页与各二级页，
         // 非生成页、非看图页）时，在壁纸上、场景内容下垫一层不透明页底。
         // 毛玻璃透壁纸是正常效果，不动；任一端是生成页（T2I tab）或看图页时也不垫。
-        if (isClassic() &&
-            solidSceneFor(transition.targetState, nav.tab) &&
-            solidSceneFor(transition.currentState, nav.tab)
+        if (solidSkin() &&
+            (isPile() || (
+                solidSceneFor(transition.targetState, nav.tab) &&
+                    solidSceneFor(transition.currentState, nav.tab)
+                ))
         ) {
             Box(Modifier.fillMaxSize().background(pageBackground()))
         }
@@ -575,14 +584,20 @@ private fun HomeLayer(nav: NavModel, holder: SaveableStateHolder, genChromeVisib
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val wf by nav.workflow.collectAsState()
     val immersive = nav.tab == AppTab.T2I && wf.isNotBlank()
-    CompositionLocalProvider(LocalExtraBottom provides 88.dp + navBottom) {
+    val pile = isPile()
+    val pileDock = if (pile && immersive) 168.dp else 96.dp
+    val pileBridge = remember { PileGenBridge() }
+    CompositionLocalProvider(
+        LocalExtraBottom provides (if (pile) pileDock else 88.dp) + navBottom,
+        LocalPileGenBridge provides pileBridge,
+    ) {
         Box(Modifier.fillMaxSize()) {
             // r27.2：共享背景已提到 AppNav 根，这里只留非沉浸页的遮罩和内容。
             // r28：工作流/库、模型两页改成玻璃卡，遮罩要薄一点，否则背景被糊死、玻璃看不出来。
             // r29：设置页也玻璃化了，跟着走同一套薄纱；生成空态仍用厚遮罩。
-            if (!immersive) {
-                if (isClassic()) {
-                    // 经典主题：不铺薄纱，直接实心页底（保留吃点击，防止点穿到背景图）。
+            if (pile || !immersive) {
+                if (solidSkin()) {
+                    // 经典 / 叠页：不铺薄纱，直接实心页底（保留吃点击，防止点穿到背景图）。
                     ClassicPageVeil()
                 } else {
                     ReadabilityScrim(
@@ -591,13 +606,32 @@ private fun HomeLayer(nav: NavModel, holder: SaveableStateHolder, genChromeVisib
                 }
             }
             TabPager(nav, holder, genChromeVisible)
+            // 叠页坞站是深色，系统导航栏区域跟着铺同一底色，避免底下露出一条页底白边。
+            if (pile && genChromeVisible && navBottom > 0.dp) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(navBottom)
+                        .background(pileColors().dock),
+                )
+            }
             // r55：预览大图态（livePreviewFrame != null 且用户点了空白）藏底栏；r55.1 起与生成页
             // chrome 同款动效（淡出+下滑 24dp）。退出动画完成后整块移出组合，点击落回根背景。
             ChromeFade(
                 visible = genChromeVisible,
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                BottomDock(nav.tab, { nav.tab = it })
+                if (pile) {
+                    PileBottomDock(
+                        nav.tab,
+                        { nav.tab = it },
+                        generate = if (nav.tab == AppTab.T2I) pileBridge.generate else null,
+                        onGear = if (nav.tab == AppTab.T2I) pileBridge.onGear else null,
+                    )
+                } else {
+                    BottomDock(nav.tab, { nav.tab = it })
+                }
             }
         }
     }
@@ -659,7 +693,7 @@ private fun tabContentTransform(initial: AppTab, target: AppTab, classic: Boolea
 @Composable
 private fun TabPager(nav: NavModel, holder: SaveableStateHolder, genChromeVisible: Boolean) {
     // transitionSpec 不是 composable，先在外层取好。
-    val classic = isClassic()
+    val classic = solidSkin()
     AnimatedContent(
         targetState = nav.tab,
         transitionSpec = {
@@ -723,7 +757,7 @@ private fun GenEmptyTab(
     onImport: () -> Unit,
 ) {
     // r46：经典主题换实心页底，空态文案/按钮走主题分支（immersive=false 那套素皮原样）。
-    Box(Modifier.fillMaxSize().background(if (isClassic()) pageBackground() else Color.Black.copy(alpha = 0.72f))) {
+    Box(Modifier.fillMaxSize().background(if (solidSkin()) pageBackground() else Color.Black.copy(alpha = 0.72f))) {
         Column(Modifier.fillMaxSize()) {
             ScreenHeader(stringResource(R.string.tab_generate), ink = ImmersiveInk)
             Column(
@@ -737,7 +771,7 @@ private fun GenEmptyTab(
                     onConfigureServer = onConfigureServer,
                     onPickWorkflow = onPickWorkflow,
                     onGoImport = onImport,
-                    immersive = !isClassic(),
+                    immersive = !solidSkin(),
                 )
                 Spacer(Modifier.weight(1.2f))
             }

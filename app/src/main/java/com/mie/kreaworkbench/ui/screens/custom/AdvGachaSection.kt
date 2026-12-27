@@ -55,7 +55,7 @@ import com.mie.kreaworkbench.ui.components.LocalGlassDismiss
 import com.mie.kreaworkbench.ui.components.ImmersiveHairline
 import com.mie.kreaworkbench.ui.components.ImmersiveIcon
 import com.mie.kreaworkbench.ui.components.ImmersiveInk
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import com.mie.kreaworkbench.ui.components.ImmersiveShadow
 import com.mie.kreaworkbench.ui.components.LocalGlassChrome
 import com.mie.kreaworkbench.ui.components.glassSwitchColors
@@ -336,7 +336,7 @@ fun AdvGachaTempSheet(vm: CustomModel, onDismiss: () -> Unit) {
                             .clip(CircleShape)
                             // r46：经典下钉住态用主色（白玻璃底在实心弹层面上看不见）。
                             .background(
-                                if (pinned) (if (isClassic()) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.18f))
+                                if (pinned) (if (solidSkin()) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.18f))
                                 else Color.Transparent,
                             ),
                         contentAlignment = Alignment.Center,

@@ -32,6 +32,8 @@ import com.mie.kreaworkbench.ui.nav.NavModel
 import com.mie.kreaworkbench.ui.theme.KreaTheme
 import com.mie.kreaworkbench.ui.theme.LocalThemeKind
 import com.mie.kreaworkbench.ui.theme.ThemeKind
+import com.mie.kreaworkbench.ui.theme.ThemePalette
+import com.mie.kreaworkbench.ui.theme.resolvePalette
 import com.mie.kreaworkbench.ui.theme.resolveThemeKind
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -111,8 +113,10 @@ class MainActivity : AppCompatActivity() {
             val app = application as KreaApp
             val settings by app.container.settings.flow.collectAsState(initial = UserSettings())
             val kind = resolveThemeKind(settings.uiStyle)
+            // r70：配色只属于经典；毛玻璃下固定蓝，显示和加配色之前完全一样。
+            val palette = if (kind == ThemeKind.CLASSIC) resolvePalette(settings.palette) else ThemePalette.BLUE
             CompositionLocalProvider(LocalThemeKind provides kind) {
-            KreaTheme(settings.themeMode, settings.dynamicColor, settings.amoled) {
+            KreaTheme(settings.themeMode, settings.dynamicColor, settings.amoled, palette) {
                 val nav: NavModel = viewModel()
                 // round14：GitHub 新版本对话框（自动检查或关于页手动检查后弹）。
                 // r29 起是玻璃弹层，挂在 AppNav 的 GlassHostProvider 里（这里不再画）。
@@ -120,7 +124,7 @@ class MainActivity : AppCompatActivity() {
                 val blur = settings.blurEnabled && Build.VERSION.SDK_INT >= 31
                 CompositionLocalProvider(
                     LocalHazeState provides haze,
-                    LocalBlurEnabled provides (blur && kind != ThemeKind.CLASSIC),
+                    LocalBlurEnabled provides (blur && kind == ThemeKind.GLASS),
                 ) {
                     AppToaster {
                         SharedTransitionLayout(Modifier.fillMaxSize()) {

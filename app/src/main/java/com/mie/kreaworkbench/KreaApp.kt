@@ -15,6 +15,7 @@ import com.mie.kreaworkbench.data.gacha.AdvGachaClient
 import com.mie.kreaworkbench.data.db.GalleryDb
 import com.mie.kreaworkbench.data.library.PromptLibraryRepo
 import com.mie.kreaworkbench.data.settings.SettingsStore
+import com.mie.kreaworkbench.data.workflows.LoraTriggerStore
 import com.mie.kreaworkbench.data.workflows.WorkflowStore
 import com.mie.kreaworkbench.service.GenerationEngine
 import com.mie.kreaworkbench.service.GenerationService
@@ -106,6 +107,7 @@ class AppContainer(context: Context) {
     val gacha = AdvGachaClient(app)
     val library = PromptLibraryRepo(app)
     val workflowStore = WorkflowStore(app)
+    val loraTriggers = LoraTriggerStore(app)
     val transfer = Transfer(settings, auth.interceptor)
     val cache = CacheManager(app, db, settings)
     val engine = GenerationEngine(app, db, api, transfer, settings, cache)

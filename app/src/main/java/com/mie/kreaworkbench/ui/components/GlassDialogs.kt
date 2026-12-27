@@ -90,7 +90,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.mie.kreaworkbench.ui.motion.HeroEasing
-import com.mie.kreaworkbench.ui.theme.isClassic
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,15 +100,15 @@ import kotlin.math.roundToInt
 /** 弹窗面板的着色底。真模糊画在这层上面；采不到背景时用户看到的就是这块。 */
 val GlassPanelFallback: Color
     @Composable @ReadOnlyComposable
-    get() = if (isClassic()) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Black.copy(alpha = 0.86f)
+    get() = if (solidSkin()) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Black.copy(alpha = 0.86f)
 val GlassPanelTint: Color
     @Composable @ReadOnlyComposable
-    get() = if (isClassic()) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Black.copy(alpha = 0.55f)
+    get() = if (solidSkin()) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Black.copy(alpha = 0.55f)
 
 /** 深底上的危险操作。和生成页失败状态用的是同一个浅红。 */
 val GlassDanger: Color
     @Composable @ReadOnlyComposable
-    get() = if (isClassic()) MaterialTheme.colorScheme.error else Color(0xFFFF8A80)
+    get() = if (solidSkin()) MaterialTheme.colorScheme.error else Color(0xFFFF8A80)
 
 private val LocalGlassHost = staticCompositionLocalOf<GlassHostController?> { null }
 private val LocalGlassHostRendering = staticCompositionLocalOf { false }
@@ -230,7 +230,7 @@ private fun GlassChrome(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = glassColorScheme()) {
         CompositionLocalProvider(
             LocalContentColor provides ImmersiveInk,
-            LocalGlassChrome provides !isClassic(),
+            LocalGlassChrome provides !solidSkin(),
             // 弹窗是实心面不是照片：字色跟主题（毛玻璃下这个标志不起作用）
             LocalOverPhoto provides false,
         ) {
@@ -552,7 +552,7 @@ fun GlassDragHandle() {
             .padding(vertical = 6.dp)
             .size(width = 36.dp, height = 4.dp)
             .background(
-                if (isClassic()) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                if (solidSkin()) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                 else Color.White.copy(alpha = 0.45f),
                 RoundedCornerShape(2.dp),
             ),
@@ -606,7 +606,7 @@ private fun GlassSheetPanel(
     val eat = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     // 底部弹层的面：毛玻璃与对话框同色；经典下用 Material 底部弹层默认面（surfaceContainerLow）。
-    val face = if (isClassic()) MaterialTheme.colorScheme.surfaceContainerLow else GlassPanelFallback
+    val face = if (solidSkin()) MaterialTheme.colorScheme.surfaceContainerLow else GlassPanelFallback
     GlassChrome {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -697,7 +697,7 @@ fun GlassDropdownMenu(
         MaterialTheme(colorScheme = glassColorScheme()) {
             CompositionLocalProvider(
                 LocalContentColor provides ImmersiveInk,
-                LocalGlassChrome provides !isClassic(),
+                LocalGlassChrome provides !solidSkin(),
                 LocalOverPhoto provides false,
             ) {
                 menu.content()
