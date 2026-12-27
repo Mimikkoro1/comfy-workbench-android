@@ -178,6 +178,7 @@ gradlew.bat assembleRelease
 [GPL-3.0](LICENSE)。
 
 - UI 视觉思路参考自 [rikkahub](https://github.com/rikkahub/rikkahub)（AGPL-3.0），实现为独立编写
+- 工作流节点识别思路参考自 [Comfyui-Workbench-Mie](https://github.com/MieMieeeee/Comfyui-Workbench-Mie)（Apache-2.0），实现为独立编写
 - 启动器图标使用了 [Comfy-Org/ComfyUI_frontend](https://github.com/Comfy-Org/ComfyUI_frontend) 的 ComfyUI logomark
 - ComfyUI 及 ComfyUI 标志为 Comfy Org 的商标。本项目独立开发，与 Comfy Org 无关
 
