@@ -81,7 +81,7 @@ class Transfer(private val settings: SettingsStore, auth: Interceptor? = null) {
 
     /**
      * 视频直传（round17）：单次尝试、不设 callTimeout、不压缩，网络重试由引擎负责。
-     * 字段同图片（image/type/input/subfolder=kwb_mobile/overwrite=false），走同一个 /upload/image。
+     * 字段同图片（image/type/input/subfolder=kwb_mobile/overwrite=false），走同一个 /api/upload/image。
      */
     suspend fun uploadVideo(file: File, onProgress: (Float) -> Unit): Pair<String, String> =
         withContext(Dispatchers.IO) {
@@ -111,7 +111,7 @@ class Transfer(private val settings: SettingsStore, auth: Interceptor? = null) {
             .addFormDataPart("subfolder", "kwb_mobile")
             .addFormDataPart("overwrite", "false")
             .build()
-        val req = Request.Builder().url("$base/upload/image").post(mp).build()
+        val req = Request.Builder().url(base + comfyApiPath("/upload/image")).post(mp).build()
         return client.callCancellable(req) { resp ->
             val text = resp.body?.string().orEmpty()
             val json = if (text.trimStart().startsWith("{")) JSONObject(text) else JSONObject()
@@ -132,7 +132,7 @@ class Transfer(private val settings: SettingsStore, auth: Interceptor? = null) {
      */
     suspend fun download(urlPath: String, dest: File, onProgress: (ByteProgress) -> Unit): String? {
         val base = settings.baseUrl()
-        val url = if (urlPath.startsWith("http")) urlPath else base + urlPath
+        val url = if (urlPath.startsWith("http")) urlPath else base + comfyApiPath(urlPath)
         var last: Exception? = null
         for (i in 0 until RETRY_ATTEMPTS) {
             val wait = backoffDelayMs(i)
@@ -320,5 +320,5 @@ private fun mimeFor(file: File): String = when (file.extension.lowercase(Locale.
 
 fun imageUrl(filename: String, subfolder: String, type: String): String {
     fun e(s: String) = URLEncoder.encode(s, "UTF-8")
-    return "/view?filename=${e(filename)}&subfolder=${e(subfolder)}&type=${e(type)}"
+    return comfyApiPath("/view?filename=${e(filename)}&subfolder=${e(subfolder)}&type=${e(type)}")
 }

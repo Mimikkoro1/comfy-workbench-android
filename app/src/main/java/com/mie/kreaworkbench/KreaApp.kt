@@ -34,7 +34,7 @@ class KreaApp : Application(), ImageLoaderFactory {
             private set
     }
 
-    /** 全局 Coil 加载器也挂 Auth 拦截器：任何经 /view 的远程图片拉取都不会 401（本地缩略图不受影响）。 */
+    /** 全局 Coil 加载器也挂 Auth 拦截器：任何经 /api/view 的远程图片拉取都不会 401（本地缩略图不受影响）。 */
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             .crossfade(true)

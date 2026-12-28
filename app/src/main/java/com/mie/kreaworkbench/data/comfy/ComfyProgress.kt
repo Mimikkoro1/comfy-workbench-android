@@ -3,6 +3,7 @@ package com.mie.kreaworkbench.data.comfy
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.mie.kreaworkbench.data.api.baseUrl
+import com.mie.kreaworkbench.data.api.comfyWsPath
 import com.mie.kreaworkbench.data.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -289,7 +290,7 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
         }
         val httpish = base.toHttpUrlOrNull() ?: return null
         val scheme = if (httpish.isHttps) "wss" else "ws"
-        return "$scheme://${httpish.host}:${httpish.port}/ws?clientId=${settings.comfyClientId()}"
+        return "$scheme://${httpish.host}:${httpish.port}${comfyWsPath(settings.comfyClientId())}"
     }
 
     private companion object {
