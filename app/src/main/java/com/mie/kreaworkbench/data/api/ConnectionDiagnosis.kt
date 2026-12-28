@@ -11,7 +11,7 @@ import javax.net.ssl.SSLException
 
 /**
  * r41：连接失败分步分类（纯 JVM，方便单测）。
- * 测试连接按 ①地址 → ②HTTP /system_stats → ③内容校验 → ④WebSocket 握手 的阶段收集结果，
+ * 测试连接按 ①地址 → ②HTTP /api/system_stats → ③内容校验 → ④WebSocket 握手 的阶段收集结果，
  * 这里把「哪个阶段、什么原因」映射成用户能看懂的分类。
  */
 

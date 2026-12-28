@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import com.mie.kreaworkbench.data.api.comfyApiPath
 import com.mie.kreaworkbench.data.api.trimBase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -120,7 +121,7 @@ class LanScanner {
     }
 
     private suspend fun probeComfy(client: OkHttpClient, host: String, port: Int): LanHit? {
-        val (code, text) = probeText(client, "http://$host:$port/system_stats") ?: return null
+        val (code, text) = probeText(client, "http://$host:$port${comfyApiPath("/system_stats")}") ?: return null
         if (code != 200) return null
         val hit = parseComfyStats(text) ?: return null
         val detail = listOf(hit.gpu, hit.version).filter { it.isNotBlank() }.joinToString(" · ")

@@ -16,6 +16,9 @@ import com.mie.kreaworkbench.data.api.baseUrl
 import com.mie.kreaworkbench.data.api.callBodyText
 import com.mie.kreaworkbench.data.api.callJson
 import com.mie.kreaworkbench.data.api.classifyConnectionError
+import com.mie.kreaworkbench.data.api.comfyApiPath
+import com.mie.kreaworkbench.data.api.comfyTouchesQueue
+import com.mie.kreaworkbench.data.api.comfyWsPath
 import com.mie.kreaworkbench.data.api.imageUrl
 import com.mie.kreaworkbench.data.api.isComfyStats
 import com.mie.kreaworkbench.data.api.jsonBody
@@ -82,10 +85,10 @@ class ComfyApi(
     // r42：原 catalogCache / models() 已删——没有读者（UI 选项走 modelChoices/comboChoices，
     // 本地持久缓存见 data/comfy/ChoiceCache.kt）。
 
-    /** /queue 短缓存（round13 第 1 项）：多任务并发轮询在同一秒内共享一份队列快照。
-     *  每个任务的 poll 每 1.5s 都要拉 /queue + n 个 /history，N 个任务并发时 /queue 请求量翻 N 倍，
+    /** /api/queue 短缓存（round13 第 1 项）：多任务并发轮询在同一秒内共享一份队列快照。
+     *  每个任务的 poll 每 1.5s 都要拉 /api/queue + n 个 /api/history，N 个任务并发时 /api/queue 请求量翻 N 倍，
      *  外网高延迟下会把 Caddy/ComfyUI 拖慢、轮询被节流到异常退避，卡片状态长时间停在旧值。
-     *  r22：POST /prompt、删队列、interrupt 会作废这份缓存。不作废的话，刚入队的 prompt
+     *  r22：POST /api/prompt、删队列、interrupt 会作废这份缓存。不作废的话，刚入队的 prompt
      *  既不在旧快照里、history 也还没有，会被立刻判成「任务丢失」。 */
     private val queueSnaps = QueueSnapshotCache(QUEUE_CACHE_MS)
 
@@ -107,17 +110,21 @@ class ComfyApi(
 
     private suspend fun get(path: String, attempts: Int = 4, base: String? = null): JSONObject {
         val b = base ?: settings.baseUrl()
-        return http.callJson({ Request.Builder().url(b + path).get().build() }, idempotent = true, attempts = attempts)
+        // r75：统一走 /api 前缀；调用方仍可传 /queue 这类裸路径，这里补前缀且不会拼成 /api/api/。
+        val apiPath = comfyApiPath(path)
+        return http.callJson({ Request.Builder().url(b + apiPath).get().build() }, idempotent = true, attempts = attempts)
     }
 
     private suspend fun post(path: String, body: JSONObject, idempotent: Boolean): JSONObject {
         val base = settings.baseUrl()
         // 改队列的请求：发出前先作废，回来再作废一次。
-        // 中间若有人正在拉 /queue，那份旧响应按代次对不上，不会写回缓存。
-        val touchesQueue = path == "/prompt" || path == "/interrupt" || path == "/queue"
+        // 中间若有人正在拉 /api/queue，那份旧响应按代次对不上，不会写回缓存。
+        // r75：比较走 comfyTouchesQueue，/prompt 与 /api/prompt 都能命中，避免前缀迁移后判断悄悄失效。
+        val apiPath = comfyApiPath(path)
+        val touchesQueue = comfyTouchesQueue(path)
         if (touchesQueue) queueSnaps.invalidate()
         val resp = http.callJson({
-            Request.Builder().url(base + path).post(jsonBody(body)).build()
+            Request.Builder().url(base + apiPath).post(jsonBody(body)).build()
         }, idempotent)
         if (touchesQueue) queueSnaps.invalidate()
         return resp
@@ -125,7 +132,7 @@ class ComfyApi(
 
     /**
      * r41：分步探测，测试连接用（r45 起探测入口只此一处）。
-     * ①地址格式 → ②GET /system_stats（带 Basic Auth，同 ping）→ ③isComfyStats 内容校验 →
+     * ①地址格式 → ②GET /api/system_stats（带 Basic Auth，同 ping）→ ③isComfyStats 内容校验 →
      * ④仅当②③都过，再做 WS 握手探测（6 秒内 onOpen 即算通，立刻 close）。
      * WS 失败不阻止保存——出图只靠 HTTP，缺的只是步数进度。
      */
@@ -145,7 +152,7 @@ class ComfyApi(
         val t = System.nanoTime()
         val (code, text) = try {
             diagClient.callBodyText {
-                val rb = Request.Builder().url(b + "/system_stats").get()
+                val rb = Request.Builder().url(b + comfyApiPath("/system_stats")).get()
                 if (auth != null) rb.header("Authorization", auth)
                 rb.build()
             }
@@ -202,7 +209,7 @@ class ComfyApi(
             ?: return ConnError(ConnErrorKind.WS_FAILED, null, "unparseable base for ws probe")
         // OkHttp 的 HttpUrl 不认 ws/wss，先用 http(s) 建请求，newWebSocket 自己升级协议
         val scheme = if (httpish.isHttps) "https" else "http"
-        val probeUrl = "$scheme://${httpish.host}:${httpish.port}/ws?clientId=kwb-probe-${UUID.randomUUID()}"
+        val probeUrl = "$scheme://${httpish.host}:${httpish.port}${comfyWsPath("kwb-probe-${UUID.randomUUID()}")}"
         val rb = Request.Builder().url(probeUrl)
         if (auth != null) rb.header("Authorization", auth)
         val outcome = withTimeoutOrNull(6_000L) {
