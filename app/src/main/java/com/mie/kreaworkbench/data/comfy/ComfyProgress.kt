@@ -53,6 +53,11 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
     private val previews = HashMap<String, Bitmap>()
     /** r50：二进制帧归属的 prompt——二进制帧不带 prompt_id，按「正在 executing 的 prompt」记账。 */
     @Volatile private var executingPid: String? = null
+    /** r76：实时日志监听期间即使没有 getJob 也保持 /ws，避免 60s 闲置断开。 */
+    private val logsHold = AtomicBoolean(false)
+    @Volatile var logSink: ((List<ComfyLogEntry>) -> Unit)? = null
+    @Volatile var queueSink: ((Int) -> Unit)? = null
+    @Volatile var socketOpenSink: (() -> Unit)? = null
 
     init {
         // r50：观察即时预览开关。关 → 停解码 + 清已有帧；开 → 下一帧起解码（不补历史帧）。
@@ -69,6 +74,8 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
 
     private val lastTouch = AtomicLong(0L)
     private val socketGone = AtomicBoolean(true)
+    /** r76：仅 onOpen 之后为 true。订阅日志必须等握手完成，不能把「正在连」当成已连上。 */
+    private val socketReady = AtomicBoolean(false)
     private val backoffIdx = AtomicInteger(0)
     // 连接代数：每创建一个 socket（或主动关旧 socket）自增。回调持有自己那一代的编号，
     // 比对代数而不是比对 socket 引用——新 socket 在 `socket = newWebSocket(...)` 赋值前
@@ -84,6 +91,25 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
         synchronized(this) {
             if (monitor?.isActive != true) monitor = scope.launch { loop() }
         }
+    }
+
+    /** r76：日志监听开关。开时拉起 /ws 并阻止闲置断开；关时交回原来的 60s 闲置策略。 */
+    fun holdForLogs(hold: Boolean) {
+        logsHold.set(hold)
+        if (hold) ensure()
+    }
+
+    fun isSocketOpen(): Boolean = socketReady.get() && socket != null
+
+    /** 等到当前 /ws 打开；超时返回是否已连接。日志订阅必须拿到已连上的 clientId。 */
+    suspend fun awaitOpen(timeoutMs: Long): Boolean {
+        ensure()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (isSocketOpen()) return true
+            delay(50L)
+        }
+        return isSocketOpen()
     }
 
     /** 某 prompt 当前的 (步数, 总步数)；没有数据返回 null（UI 退回不显示步数）。 */
@@ -108,7 +134,9 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
         var retryAt = 0L
         while (true) {
             val now = System.currentTimeMillis()
-            if (now - lastTouch.get() > IDLE_MS) {
+            if (logsHold.get()) {
+                lastTouch.set(now)
+            } else if (now - lastTouch.get() > IDLE_MS) {
                 closeSocket()
                 activeUrl = null
                 // r50：连接已闲置（没有进行中的任务），预览缓存一并清掉，不攒内存
@@ -158,6 +186,7 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
         }
         socket = null
         socketGone.set(true)
+        socketReady.set(false)
     }
 
     private fun makeListener(gen: Long): WebSocketListener = object : WebSocketListener() {
@@ -167,6 +196,9 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
             android.util.Log.i("KreaWs", "ws open gen=$gen")
             if (stale()) return
             backoffIdx.set(0)
+            socketGone.set(false)
+            socketReady.set(true)
+            runCatching { socketOpenSink?.invoke() }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -190,6 +222,7 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (stale()) return
             socketGone.set(true)
+            socketReady.set(false)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -197,6 +230,7 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
             android.util.Log.w("KreaWs", "ws fail gen=$gen code=${response?.code}", t)
             if (stale()) return
             socketGone.set(true)
+            socketReady.set(false)
         }
     }
 
@@ -208,6 +242,13 @@ class ComfyProgress(private val settings: SettingsStore, auth: okhttp3.Intercept
         }
         val data = o.optJSONObject("data") ?: return
         when (o.optString("type")) {
+            "logs" -> {
+                val entries = parseLogEntries(data.optJSONArray("entries"))
+                if (entries.isNotEmpty()) runCatching { logSink?.invoke(entries) }
+            }
+            "status" -> {
+                queueRemainingOf(data)?.let { n -> runCatching { queueSink?.invoke(n) } }
+            }
             "progress" -> {
                 val pid = data.optString("prompt_id")
                 val value = data.optInt("value", -1)

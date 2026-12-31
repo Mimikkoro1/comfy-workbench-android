@@ -42,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Lucide
 import com.mie.kreaworkbench.BuildConfig
+import com.mie.kreaworkbench.KreaApp
 import com.mie.kreaworkbench.R
 import com.mie.kreaworkbench.ui.theme.solidSkin
 import com.mie.kreaworkbench.ui.components.formatBytes
@@ -55,6 +56,7 @@ import com.mie.kreaworkbench.ui.components.ImmersiveInkMuted
 import com.mie.kreaworkbench.ui.components.LocalGlassChrome
 import com.mie.kreaworkbench.ui.components.ScreenHeader
 import com.mie.kreaworkbench.ui.motion.LocalExtraBottom
+import com.mie.kreaworkbench.data.comfy.LogListenKind
 import com.mie.kreaworkbench.ui.nav.NavModel
 import com.mie.kreaworkbench.ui.nav.Overlay
 import com.mie.kreaworkbench.util.BatteryKeep
@@ -106,6 +108,8 @@ fun SettingsHome(onAbout: () -> Unit, vm: AppSettingsModel = viewModel(), nav: N
         else -> stringResource(R.string.follow_system)
     }
     val cacheStatus = if (vm.usageLoaded.value) stringResource(R.string.status_cache, formatBytes(vm.usage.value)) else ""
+    val logsUi by (LocalContext.current.applicationContext as KreaApp).container.logs.ui.collectAsState()
+    val logsStatus = liveLogsStatusLabel(logsUi.kind)
 
     // r29：整页进玻璃语境——分组入口画成半透明玻璃条、标题/副文/箭头走白字系。
     CompositionLocalProvider(LocalGlassChrome provides !solidSkin()) {
@@ -120,7 +124,7 @@ fun SettingsHome(onAbout: () -> Unit, vm: AppSettingsModel = viewModel(), nav: N
                 CardGroup {
                     GroupedItem(
                         index = 0,
-                        count = 6,
+                        count = 7,
                         onClick = { nav.push(Overlay.SettingsConnection) },
                         headline = { Text(stringResource(R.string.group_connection)) },
                         // r43：地址左侧加连接状态点（绿=最近一次测试成功 / 红=失败 / 灰=未测试），只读内存状态
@@ -147,7 +151,15 @@ fun SettingsHome(onAbout: () -> Unit, vm: AppSettingsModel = viewModel(), nav: N
                     }
                     GroupedItem(
                         index = 1,
-                        count = 6,
+                        count = 7,
+                        onClick = { nav.push(Overlay.SettingsLiveLogs) },
+                        headline = { Text(stringResource(R.string.settings_live_logs)) },
+                        supporting = { StatusText(logsStatus) },
+                        trailing = { Chevron() },
+                    )
+                    GroupedItem(
+                        index = 2,
+                        count = 7,
                         onClick = { nav.push(Overlay.SettingsBackground) },
                         headline = { Text(stringResource(R.string.settings_battery)) },
                         supporting = {
@@ -159,16 +171,16 @@ fun SettingsHome(onAbout: () -> Unit, vm: AppSettingsModel = viewModel(), nav: N
                         trailing = { Chevron() },
                     )
                     GroupedItem(
-                        index = 2,
-                        count = 6,
+                        index = 3,
+                        count = 7,
                         onClick = { nav.push(Overlay.SettingsAppearance) },
                         headline = { Text(stringResource(R.string.group_look)) },
                         supporting = { StatusText("$themeLabel · $langLabel") },
                         trailing = { Chevron() },
                     )
                     GroupedItem(
-                        index = 3,
-                        count = 6,
+                        index = 4,
+                        count = 7,
                         onClick = { showCache = true },
                         headline = { Text(stringResource(R.string.group_storage)) },
                         supporting = if (cacheStatus.isNotEmpty()) {
@@ -179,16 +191,16 @@ fun SettingsHome(onAbout: () -> Unit, vm: AppSettingsModel = viewModel(), nav: N
                         trailing = { Chevron() },
                     )
                     GroupedItem(
-                        index = 4,
-                        count = 6,
+                        index = 5,
+                        count = 7,
                         onClick = { nav.push(Overlay.SettingsFeedback) },
                         headline = { Text(stringResource(R.string.settings_feedback)) },
                         supporting = { StatusText(stringResource(R.string.settings_feedback_sub)) },
                         trailing = { Chevron() },
                     )
                     GroupedItem(
-                        index = 5,
-                        count = 6,
+                        index = 6,
+                        count = 7,
                         onClick = onAbout,
                         headline = { Text(stringResource(R.string.title_about)) },
                         supporting = { StatusText("v${BuildConfig.VERSION_NAME}") },
@@ -238,3 +250,14 @@ private fun ServerStatusDot(vm: AppSettingsModel) {
 private fun Chevron() {
     Icon(Lucide.ChevronRight, contentDescription = null, tint = ImmersiveInkMuted)
 }
+
+@Composable
+internal fun liveLogsStatusLabel(kind: LogListenKind): String = stringResource(
+    when (kind) {
+        LogListenKind.IDLE -> R.string.live_logs_idle
+        LogListenKind.AUTO -> R.string.live_logs_auto
+        LogListenKind.MANUAL -> R.string.live_logs_manual
+        LogListenKind.ROUND_DONE -> R.string.live_logs_done
+        LogListenKind.UNSUPPORTED -> R.string.live_logs_unsupported
+    },
+)

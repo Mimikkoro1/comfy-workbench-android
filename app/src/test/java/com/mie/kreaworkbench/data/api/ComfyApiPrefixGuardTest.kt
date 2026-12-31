@@ -77,4 +77,28 @@ class ComfyApiPrefixGuardTest {
         assertFalse(gacha.contains("/api/api/draw"))
         assertFalse(gacha.contains("comfyApiPath"))
     }
+
+    @Test
+    fun internalLogRoutesSkipApiPrefix() {
+        val api = source("app/src/main/java/com/mie/kreaworkbench/data/comfy/ComfyApi.kt")
+        val helper = source("app/src/main/java/com/mie/kreaworkbench/data/api/ComfyHttp.kt")
+        assertTrue(helper.contains("fun comfyInternalPath"))
+        assertTrue(api.contains("comfyInternalPath(\"/internal/logs/raw\")"))
+        assertTrue(api.contains("comfyInternalPath(\"/internal/logs/subscribe\")"))
+        assertFalse(
+            "内部日志路由不许走 comfyApiPath，否则会变成 /api/internal/...",
+            api.contains("comfyApiPath(\"/internal"),
+        )
+        assertFalse(api.contains("/api/internal/logs"))
+        assertTrue("普通 get() 仍必须补 /api 前缀", api.contains("val apiPath = comfyApiPath(path)"))
+    }
+
+    @Test
+    fun websocketLogsHandlerDoesNotTouchApiPrefix() {
+        val progress = source("app/src/main/java/com/mie/kreaworkbench/data/comfy/ComfyProgress.kt")
+        assertTrue(progress.contains("\"logs\""))
+        assertTrue(progress.contains("parseLogEntries"))
+        assertFalse(progress.contains("/api/ws"))
+        assertFalse(progress.contains("/api/internal"))
+    }
 }

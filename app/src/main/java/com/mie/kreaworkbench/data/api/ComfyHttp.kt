@@ -41,3 +41,25 @@ fun comfyTouchesQueue(path: String): Boolean {
 
 /** ComfyUI WebSocket 路径。官方永久例外，保持 `/ws`，不加 `/api`。 */
 fun comfyWsPath(clientId: String): String = "/ws?clientId=$clientId"
+
+/**
+ * ComfyUI 前端内部路由（`/internal/...`）。
+ * 这些路径是官方例外：必须打根路径，不能走 r75 的 `/api` 前缀。
+ * 若调用方误传了 `/api/internal/...`，剥掉 `/api` 再返回。
+ */
+fun comfyInternalPath(path: String): String {
+    val raw = path.trim()
+    if (raw.isEmpty()) return "/internal"
+    val withSlash = if (raw.startsWith("/")) raw else "/$raw"
+    val pathOnly = withSlash.substringBefore('?')
+    val query = withSlash.substringAfter('?', missingDelimiterValue = "")
+    val bare = when {
+        pathOnly == "/api/internal" || pathOnly.startsWith("/api/internal/") ->
+            pathOnly.removePrefix("/api")
+        else -> pathOnly
+    }
+    val rooted = if (bare == "/internal" || bare.startsWith("/internal/")) bare else {
+        if (bare.startsWith("/")) "/internal$bare" else "/internal/$bare"
+    }
+    return if (query.isEmpty() && !withSlash.contains('?')) rooted else "$rooted?$query"
+}
