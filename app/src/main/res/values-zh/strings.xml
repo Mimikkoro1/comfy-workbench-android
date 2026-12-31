@@ -109,6 +109,7 @@
     <string name="settings_blur">模糊效果</string>
     <string name="settings_blur_desc">顶栏和底栏毛玻璃。Android 12 以下自动使用半透明</string>
     <string name="settings_live_preview">即时预览</string>
+    <string name="settings_home_live_log">首页实时日志</string>
     <string name="settings_notifications">通知</string>
     <string name="settings_notify_done">出图通知</string>
     <string name="field_user">用户名</string>

@@ -8,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** r76：/internal/logs/raw 与 /ws logs 解析，以及缓冲裁剪。 */
+/** r76：/internal/logs/raw 与 /ws logs 解析、缓冲裁剪及竖屏格式化。 */
 class ComfyLogsTest {
 
     @Test
@@ -101,5 +101,30 @@ class ComfyLogsTest {
         assertTrue(ownJobGenerating(listOf("submitting")))
         assertFalse(ownJobGenerating(listOf("downloading", "success", "failed")))
         assertFalse(ownJobGenerating(emptyList()))
+    }
+
+    @Test
+    fun formatLogsForMobileStripsAnsiAndCollapsesProgressBars() {
+        val raw = buildString {
+            append("Model Initializing ... ] 0%|   | 0/8 [00:06<?, ?it/s] ")
+            append("25%|███   | 2/8 [00:05<00:16, 2.68s/it] ")
+            append("100%|██████████| 8/8 [00:18<00:00, 2.30s/it]\n")
+            append("\u001B[32m[INFO]\u001B[0m Requested to load WanVAE\n")
+            append("[32m[INFO][0m [32mPrompt executed in 27.02 seconds[0m\n")
+        }
+        val lines = formatLogsForMobile(raw)
+        assertEquals(3, lines.size)
+        assertEquals(FormattedLogLine("100%  8/8  [00:18<00:00, 2.30s/it]", LogLineKind.PROGRESS), lines[0])
+        assertEquals(FormattedLogLine("Requested to load WanVAE", LogLineKind.INFO), lines[1])
+        assertEquals(FormattedLogLine("Prompt executed in 27.02 seconds", LogLineKind.SUCCESS), lines[2])
+    }
+
+    @Test
+    fun formatLogsForMobileSimulatesCarriageReturnAndConsecutiveProgress() {
+        val raw = "\r 12%|██  | 1/8 [00:06<00:42, 6.07s/it]\n\r 50%|████| 4/8 [00:09<00:08, 2.16s/it]\nRuntimeError: CUDA out of memory\n"
+        val lines = formatLogsForMobile(raw)
+        assertEquals(2, lines.size)
+        assertEquals(FormattedLogLine("50%  4/8  [00:09<00:08, 2.16s/it]", LogLineKind.PROGRESS), lines[0])
+        assertEquals(FormattedLogLine("RuntimeError: CUDA out of memory", LogLineKind.ERROR), lines[1])
     }
 }

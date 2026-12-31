@@ -87,6 +87,8 @@ data class UserSettings(
     val advGachaGuideOff: Boolean = false,
     /** r50 即时预览：开 = 解码并展示采样过程 WS 二进制预览帧；默认关（不解码、不持有）。 */
     val livePreviewEnabled: Boolean = false,
+    /** 首页单行实时日志条开关：默认关，开启后在生成期间于首页滚动显示当前最新一行日志。 */
+    val homeLiveLogEnabled: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -141,6 +143,7 @@ class SettingsStore(private val context: Context) {
     private val kAdvGuideOff = booleanPreferencesKey("adv_gacha_guide_off")
     // r50 即时预览开关
     private val kLivePreview = booleanPreferencesKey("live_preview")
+    private val kHomeLiveLog = booleanPreferencesKey("home_live_log")
     // round14 更新检查：上次自动检查时间 + 用户忽略的 tag（不进 UserSettings，单独读写）
     private val kUpdateLast = longPreferencesKey("update_last_check")
     private val kUpdateIgnored = stringPreferencesKey("update_ignored_tag")
@@ -207,6 +210,7 @@ class SettingsStore(private val context: Context) {
             advGachaHistory = parseUrlList(p[kAdvHist].orEmpty()),
             advGachaGuideOff = p[kAdvGuideOff] ?: false,
             livePreviewEnabled = p[kLivePreview] ?: false,
+            homeLiveLogEnabled = p[kHomeLiveLog] ?: false,
         )
     }
 
@@ -375,6 +379,7 @@ class SettingsStore(private val context: Context) {
             p[kAdvHist] = urlListJson(next.advGachaHistory)
             p[kAdvGuideOff] = next.advGachaGuideOff
             p[kLivePreview] = next.livePreviewEnabled
+            p[kHomeLiveLog] = next.homeLiveLogEnabled
         }
     }
 

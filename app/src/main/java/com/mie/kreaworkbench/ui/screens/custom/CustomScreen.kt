@@ -2,6 +2,22 @@
 
 package com.mie.kreaworkbench.ui.screens.custom
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.shape.CircleShape
+import com.mie.kreaworkbench.data.comfy.FormattedLogLine
+import com.mie.kreaworkbench.data.comfy.LogLineKind
+import com.mie.kreaworkbench.data.comfy.LogListenKind
+import com.mie.kreaworkbench.data.comfy.formatLogsForMobile
+
 import android.Manifest
 import android.content.Context
 import android.net.Uri
@@ -413,6 +429,10 @@ fun CustomScreen(
         // —— r21 固定底栏区：细进度（进行中/失败一行）→ 生成+齿轮 → 摘要小字，均不随滚动 ——
         // r55：chromeVisible=false（即时预览大图态点了空白）整块淡出+下滑并移出组合，
         // 空出的点击落回根背景（再点恢复）。图库卡片 AssetStack 在 ImmersiveStage 内随藏。
+        val logApp = LocalContext.current.applicationContext as KreaApp
+        val homeLogUi by logApp.container.logs.ui.collectAsState()
+        val latestHomeLog = remember(homeLogUi.text) { formatLogsForMobile(homeLogUi.text, maxLines = 1).lastOrNull() }
+        val showHomeLiveLog = s.homeLiveLogEnabled && (progressJob != null || homeLogUi.kind == LogListenKind.AUTO || homeLogUi.kind == LogListenKind.MANUAL)
         val barSink = remember { MutableInteractionSource() }
         ChromeFade(visible = chromeVisible && !imeVisible) {
         Column(
@@ -428,6 +448,7 @@ fun CustomScreen(
                     },
                 ),
         ) {
+            HomeLiveLogTicker(visible = showHomeLiveLog, line = latestHomeLog)
             if (failedJob != null) {
                 // 没有进行中任务时，最新一条若是失败，底栏显示醒目错误条（r43：带图标、最多两行、
                 // 整条可点开完整报错——提交瞬间失败没有 errorDetail 也能看全 error 本身，
@@ -1020,6 +1041,26 @@ fun CustomScreen(
                         Switch(
                             checked = s.livePreviewEnabled,
                             onCheckedChange = { vm.setLivePreview(it) },
+                            colors = glassSwitchColors(),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                GlassCard {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_home_live_log),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ImmersiveInk,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = s.homeLiveLogEnabled,
+                            onCheckedChange = { vm.setHomeLiveLog(it) },
                             colors = glassSwitchColors(),
                         )
                     }
@@ -1636,4 +1677,62 @@ private fun customSummary(vm: CustomModel, context: Context): String {
         }
     }
     return parts.joinToString(" · ")
+}
+
+@Composable
+private fun HomeLiveLogTicker(
+    visible: Boolean,
+    line: FormattedLogLine?,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(180)) + fadeOut(tween(150)),
+    ) {
+        val shape = RoundedCornerShape(12.dp)
+        val display = line ?: FormattedLogLine("ComfyUI ...", LogLineKind.INFO)
+        val textColor = when (display.kind) {
+            LogLineKind.PROGRESS -> Color(0xFF38BDF8)
+            LogLineKind.SUCCESS -> Color(0xFF4ADE80)
+            LogLineKind.WARN -> Color(0xFFFBBF24)
+            LogLineKind.ERROR -> Color(0xFFF87171)
+            LogLineKind.INFO, LogLineKind.NORMAL -> Color(0xFFE5E7EB)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp)
+                .clip(shape)
+                .background(Color(0xC80B0E14))
+                .border(0.8.dp, Color(0x28FFFFFF), shape)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF4ADE80)),
+            )
+            Spacer(Modifier.width(8.dp))
+            AnimatedContent(
+                targetState = display.text,
+                transitionSpec = {
+                    (slideInVertically(tween(140)) { it / 2 } + fadeIn(tween(140)))
+                        .togetherWith(slideOutVertically(tween(110)) { -it / 2 } + fadeOut(tween(110)))
+                },
+                label = "home_live_log_line",
+                modifier = Modifier.weight(1f),
+            ) { text ->
+                Text(
+                    text = text,
+                    color = textColor,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }

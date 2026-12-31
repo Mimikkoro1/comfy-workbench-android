@@ -6,6 +6,26 @@ import org.json.JSONObject
 /** ComfyUI 终端日志的一条原始记录：`t` 时间戳，`m` 为 stdout/stderr 原文。 */
 data class ComfyLogEntry(val t: String, val m: String)
 
+/** 手机竖屏格式化后的单行日志分类。 */
+enum class LogLineKind {
+    NORMAL,
+    INFO,
+    PROGRESS,
+    SUCCESS,
+    WARN,
+    ERROR,
+}
+
+/** 手机竖屏格式化后的单行日志。 */
+data class FormattedLogLine(
+    val text: String,
+    val kind: LogLineKind,
+)
+
+private val ANSI_CSI_REGEX = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
+private val BARE_SGR_REGEX = Regex("""\[(?:\d{1,3}(?:;\d{1,3})*)m""")
+private val TQDM_REGEX = Regex("""(\d{1,3})%\|[^|\r\n]*\|\s*(\d+/\d+)\s*\[([^\]]*)\]""")
+
 /** `/internal/logs/raw` 与 WS `logs` 共用的 entries 解析。坏条目跳过，不抛。 */
 fun parseLogEntries(arr: JSONArray?): List<ComfyLogEntry> {
     if (arr == null || arr.length() == 0) return emptyList()
@@ -63,7 +83,7 @@ fun queueRemainingFromQueueJson(q: JSONObject): Int =
     (q.optJSONArray("queue_running")?.length() ?: 0) +
         (q.optJSONArray("queue_pending")?.length() ?: 0)
 
-/** 把 entries 的 `m` 按到达顺序原样拼成终端文本，不做进度条过滤或裁剪。 */
+/** 把 entries 的 `m` 按到达顺序原样拼成终端文本，供底层缓冲与兼容保留。 */
 fun rawLogText(entries: List<ComfyLogEntry>): String {
     if (entries.isEmpty()) return ""
     val sb = StringBuilder()
@@ -71,9 +91,83 @@ fun rawLogText(entries: List<ComfyLogEntry>): String {
     return sb.toString()
 }
 
+/** 剥离 ANSI 终端转义色码（含可能丢失 ESC 前缀的 `[32m` / `[0m`）。 */
+fun stripAnsiCodes(raw: String): String =
+    BARE_SGR_REGEX.replace(ANSI_CSI_REGEX.replace(raw, ""), "")
+
+/**
+ * 将原始终端日志整理为适合手机竖屏阅读的清晰行列表：
+ * 1. 剥离 ANSI 色码；
+ * 2. 模拟终端 `\r` 原地覆写，避免 tqdm 进度条把每一步都堆在屏幕上；
+ * 3. 即使多条 tqdm 粘在同一行，也只保留最新进度，并去掉宽方块条精简为竖屏单行；
+ * 4. 连续的进度行合并为最新一条（直到进入下一段日志），避免刷屏；
+ * 5. 按语义分类，便于界面着色区分。
+ */
+fun formatLogsForMobile(raw: String, maxLines: Int = 500): List<FormattedLogLine> {
+    if (raw.isBlank()) return emptyList()
+    val cleaned = stripAnsiCodes(raw).replace("\r\n", "\n")
+    val out = ArrayList<FormattedLogLine>()
+
+    for (logical in cleaned.split('\n')) {
+        val afterCr = if ('\r' in logical) {
+            logical.split('\r').lastOrNull { it.isNotBlank() } ?: ""
+        } else {
+            logical
+        }
+        val line = afterCr.trim()
+        if (line.isEmpty()) continue
+
+        val tqdmMatches = TQDM_REGEX.findAll(line).toList()
+        if (tqdmMatches.isNotEmpty()) {
+            val last = tqdmMatches.last()
+            val pct = last.groupValues[1]
+            val steps = last.groupValues[2]
+            val timing = last.groupValues[3].trim()
+            val compact = if (timing.isNotEmpty()) {
+                "$pct%  $steps  [$timing]"
+            } else {
+                "$pct%  $steps"
+            }
+            val item = FormattedLogLine(compact, LogLineKind.PROGRESS)
+            if (out.isNotEmpty() && out.last().kind == LogLineKind.PROGRESS) {
+                out[out.lastIndex] = item
+            } else {
+                out.add(item)
+            }
+            continue
+        }
+
+        val kind = classifyLogLine(line)
+        val display = if (line.startsWith("[INFO]")) {
+            line.removePrefix("[INFO]").trimStart()
+        } else {
+            line
+        }
+        if (display.isNotEmpty()) {
+            out.add(FormattedLogLine(display, kind))
+        }
+    }
+
+    return if (out.size > maxLines) out.takeLast(maxLines) else out
+}
+
+private fun classifyLogLine(line: String): LogLineKind {
+    val lower = line.lowercase()
+    return when {
+        "prompt executed in" in lower -> LogLineKind.SUCCESS
+        "traceback" in lower ||
+            "exception" in lower ||
+            "error" in lower ||
+            "out of memory" in lower ||
+            "failed" in lower -> LogLineKind.ERROR
+        "warning" in lower || "[warn]" in lower -> LogLineKind.WARN
+        line.startsWith("[INFO]") -> LogLineKind.INFO
+        else -> LogLineKind.NORMAL
+    }
+}
+
 /**
  * 内存日志缓冲：按条数和字符数双上限丢掉最旧的，防止长时间监听把内存撑爆。
- * 展示仍是原文拼接，裁剪只发生在缓冲头部。
  */
 class ComfyLogBuffer(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,

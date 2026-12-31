@@ -1355,6 +1355,11 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { c.settings.update { it.copy(livePreviewEnabled = on) } }
     }
 
+    /** 首页单行实时日志开关（更多设置抽屉；不影响设置页大屏日志）。 */
+    fun setHomeLiveLog(on: Boolean) {
+        viewModelScope.launch { c.settings.update { it.copy(homeLiveLogEnabled = on) } }
+    }
+
     fun setAdvGacha(on: Boolean) {
         advOn = on
         updateGacha { it.copy(advGacha = on) }
