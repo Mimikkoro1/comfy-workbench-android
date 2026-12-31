@@ -22,8 +22,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,18 +57,81 @@ import com.mie.kreaworkbench.ui.components.LocalToaster
 import com.mie.kreaworkbench.ui.components.glassSwitchColors
 import com.mie.kreaworkbench.ui.components.notify
 import com.mie.kreaworkbench.ui.components.rememberLocalNetworkGuard
+import com.mie.kreaworkbench.ui.theme.cardBorder
+import com.mie.kreaworkbench.ui.theme.solidSkin
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-private val TerminalBg = Color(0xD60B0E14)
-private val TerminalHeaderBg = Color(0xE6131822)
-private val TerminalBorder = Color(0x28FFFFFF)
-private val TerminalTextNormal = Color(0xFFE5E7EB)
-private val TerminalTextMuted = Color(0xFF94A3B8)
-private val TerminalTextProgress = Color(0xFF38BDF8)
-private val TerminalProgressBg = Color(0x1E38BDF8)
-private val TerminalTextSuccess = Color(0xFF4ADE80)
-private val TerminalTextWarn = Color(0xFFFBBF24)
-private val TerminalTextError = Color(0xFFF87171)
+private data class LogTerminalPalette(
+    val bg: Color,
+    val headerBg: Color,
+    val border: Color,
+    val divider: Color,
+    val chipBg: Color,
+    val chipBorder: Color,
+    val normal: Color,
+    val muted: Color,
+    val progress: Color,
+    val progressBg: Color,
+    val success: Color,
+    val warn: Color,
+    val error: Color,
+)
+
+@Composable
+private fun rememberLogPalette(): LogTerminalPalette {
+    if (!solidSkin()) {
+        return LogTerminalPalette(
+            bg = Color(0xD60B0E14),
+            headerBg = Color(0xE6131822),
+            border = Color(0x28FFFFFF),
+            divider = Color(0x16FFFFFF),
+            chipBg = Color(0x1FFFFFFF),
+            chipBorder = Color(0x33FFFFFF),
+            normal = Color(0xFFE5E7EB),
+            muted = Color(0xFF94A3B8),
+            progress = Color(0xFF38BDF8),
+            progressBg = Color(0x1E38BDF8),
+            success = Color(0xFF4ADE80),
+            warn = Color(0xFFFBBF24),
+            error = Color(0xFFF87171),
+        )
+    }
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.background.luminance() < 0.5f
+    return if (isDark) {
+        LogTerminalPalette(
+            bg = scheme.surfaceContainerLow,
+            headerBg = scheme.surfaceContainer,
+            border = cardBorder(),
+            divider = scheme.outlineVariant.copy(alpha = 0.30f),
+            chipBg = scheme.surfaceContainerHigh,
+            chipBorder = scheme.outlineVariant.copy(alpha = 0.55f),
+            normal = scheme.onSurface,
+            muted = scheme.onSurfaceVariant,
+            progress = Color(0xFF38BDF8),
+            progressBg = Color(0x1E38BDF8),
+            success = Color(0xFF4ADE80),
+            warn = Color(0xFFFBBF24),
+            error = Color(0xFFF87171),
+        )
+    } else {
+        LogTerminalPalette(
+            bg = scheme.surfaceContainerLowest,
+            headerBg = scheme.surfaceContainerLow,
+            border = cardBorder(),
+            divider = scheme.outlineVariant.copy(alpha = 0.35f),
+            chipBg = scheme.surfaceContainer,
+            chipBorder = scheme.outlineVariant.copy(alpha = 0.60f),
+            normal = scheme.onSurface,
+            muted = scheme.onSurfaceVariant,
+            progress = Color(0xFF0284C7),
+            progressBg = Color(0x160284C7),
+            success = Color(0xFF15803D),
+            warn = Color(0xFFB45309),
+            error = Color(0xFFDC2626),
+        )
+    }
+}
 
 /**
  * r76：设置页「实时日志」。
@@ -143,19 +208,20 @@ fun LiveLogsPage(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
 
+            val palette = rememberLogPalette()
             val containerShape = RoundedCornerShape(18.dp)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(containerShape)
-                    .background(TerminalBg)
-                    .border(1.dp, TerminalBorder, containerShape),
+                    .background(palette.bg)
+                    .border(1.dp, palette.border, containerShape),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(TerminalHeaderBg)
+                        .background(palette.headerBg)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -165,12 +231,12 @@ fun LiveLogsPage(onBack: () -> Unit) {
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (isLive) TerminalTextSuccess else TerminalTextMuted),
+                                .background(if (isLive) palette.success else palette.muted),
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (formattedLines.isEmpty()) "ComfyUI" else "ComfyUI · ${formattedLines.size} 行",
-                            color = TerminalTextMuted,
+                            color = palette.muted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                         )
@@ -178,10 +244,12 @@ fun LiveLogsPage(onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TerminalActionChip(
                             label = stringResource(R.string.action_clear),
+                            palette = palette,
                             onClick = { logs.clearLogs() },
                         )
                         TerminalActionChip(
                             label = stringResource(R.string.action_copy),
+                            palette = palette,
                             onClick = {
                                 val cleanText = formattedLines.joinToString("\n") { it.text }
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -201,7 +269,7 @@ fun LiveLogsPage(onBack: () -> Unit) {
                     if (formattedLines.isEmpty()) {
                         Text(
                             text = stringResource(R.string.live_logs_empty),
-                            color = TerminalTextMuted,
+                            color = palette.muted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
                         )
@@ -217,11 +285,11 @@ fun LiveLogsPage(onBack: () -> Unit) {
                                         Modifier
                                             .fillMaxWidth()
                                             .height(0.5.dp)
-                                            .background(Color(0x16FFFFFF)),
+                                            .background(palette.divider),
                                     )
                                 }
                                 Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                    FormattedLogRow(line)
+                                    FormattedLogRow(line, palette)
                                 }
                             }
                         }
@@ -235,19 +303,19 @@ fun LiveLogsPage(onBack: () -> Unit) {
 }
 
 @Composable
-private fun TerminalActionChip(label: String, onClick: () -> Unit) {
+private fun TerminalActionChip(label: String, palette: LogTerminalPalette, onClick: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
             .clip(shape)
-            .background(Color(0x1FFFFFFF))
-            .border(0.8.dp, Color(0x33FFFFFF), shape)
+            .background(palette.chipBg)
+            .border(0.8.dp, palette.chipBorder, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(
             text = label,
-            color = TerminalTextNormal,
+            color = palette.normal,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
         )
@@ -255,19 +323,19 @@ private fun TerminalActionChip(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun FormattedLogRow(line: FormattedLogLine) {
+private fun FormattedLogRow(line: FormattedLogLine, palette: LogTerminalPalette) {
     when (line.kind) {
         LogLineKind.PROGRESS -> {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(TerminalProgressBg)
+                    .background(palette.progressBg)
                     .padding(horizontal = 8.dp, vertical = 5.dp),
             ) {
                 Text(
                     text = line.text,
-                    color = TerminalTextProgress,
+                    color = palette.progress,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
@@ -278,7 +346,7 @@ private fun FormattedLogRow(line: FormattedLogLine) {
         LogLineKind.SUCCESS -> {
             Text(
                 text = line.text,
-                color = TerminalTextSuccess,
+                color = palette.success,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -288,7 +356,7 @@ private fun FormattedLogRow(line: FormattedLogLine) {
         LogLineKind.ERROR -> {
             Text(
                 text = line.text,
-                color = TerminalTextError,
+                color = palette.error,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 lineHeight = 14.sp,
@@ -297,7 +365,7 @@ private fun FormattedLogRow(line: FormattedLogLine) {
         LogLineKind.WARN -> {
             Text(
                 text = line.text,
-                color = TerminalTextWarn,
+                color = palette.warn,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 lineHeight = 14.sp,
@@ -306,7 +374,7 @@ private fun FormattedLogRow(line: FormattedLogLine) {
         LogLineKind.INFO, LogLineKind.NORMAL -> {
             Text(
                 text = line.text,
-                color = TerminalTextNormal,
+                color = palette.normal,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 lineHeight = 14.sp,

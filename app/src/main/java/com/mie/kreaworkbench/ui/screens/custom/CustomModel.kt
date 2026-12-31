@@ -125,6 +125,17 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             val loaded = c.loraTriggers.load()
+            val loadedStrengths = c.loraTriggers.loadStrengths()
+            if (editedStrengthKeys.isEmpty()) {
+                loraBoundStrengths = loadedStrengths
+            } else {
+                val mergedS = loadedStrengths.toMutableMap()
+                for (k in editedStrengthKeys) {
+                    val cur = loraBoundStrengths[k]
+                    if (cur != null) mergedS[k] = cur else mergedS.remove(k)
+                }
+                loraBoundStrengths = mergedS
+            }
             if (editedTriggerKeys.isEmpty()) {
                 loraTriggers = loaded
             } else {
@@ -136,6 +147,15 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
                 loraTriggers = merged
             }
             triggersLoaded = true
+            if (strengthDirty) {
+                val snapS = loraBoundStrengths
+                val seqS = ++strengthWriteSeq
+                try {
+                    c.loraTriggers.saveStrengths(snapS)
+                    if (seqS == strengthWriteSeq) strengthDirty = false
+                } catch (_: Exception) {
+                }
+            }
             if (triggerDirty) {
                 val snap = loraTriggers
                 val seq = ++triggerWriteSeq
@@ -263,6 +283,12 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     private var triggersLoaded = false
     private var triggerWriteSeq = 0L
     private val editedTriggerKeys = mutableSetOf<String>()
+    var loraBoundStrengths by mutableStateOf(emptyMap<String, String>())
+        private set
+    private var strengthPersistJob: Job? = null
+    private var strengthDirty = false
+    private var strengthWriteSeq = 0L
+    private val editedStrengthKeys = mutableSetOf<String>()
 
     // r59：文件名（entryKey → 文件名；Power 槽 + 没有 model spec 的单加载器；存 last_values 的 kwb_lora_file）
     var loraFile by mutableStateOf(emptyMap<String, String>())
@@ -939,7 +965,14 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     // ---- 各控件的更新入口 ----
 
     fun setText(key: String, value: String, maxChars: Int = Specs.TEXT_MAX_CHARS) {
-        textValues = textValues + (key to value.take(maxChars))
+        val trimmed = value.take(maxChars)
+        val prev = textValues[key]
+        textValues = textValues + (key to trimmed)
+        if (prev != trimmed) {
+            val spec = specs.firstOrNull { Specs.key(it) == key }
+            val entry = if (spec != null && Specs.type(spec) == "model") loraEntryForSpec(spec) else null
+            if (entry != null) applyBoundStrengthForLoraFile(entry, trimmed)
+        }
     }
 
     fun setBool(key: String, value: Boolean) {
@@ -1066,7 +1099,41 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** r68：离开页面或切后台前立刻把挂起的触发词绑定落盘。 */
+    private fun bindLoraStrengthForFile(fileName: String, strength: String) {
+        if (!isUsableLoraFile(fileName)) return
+        val key = loraTriggerKey(fileName)
+        if (key.isEmpty()) return
+        if (loraBoundStrengths[key] == strength) return
+        loraBoundStrengths = loraBoundStrengths + (key to strength)
+        editedStrengthKeys.add(key)
+        strengthDirty = true
+        strengthPersistJob?.cancel()
+        if (!triggersLoaded) return
+        val snap = loraBoundStrengths
+        val seq = ++strengthWriteSeq
+        strengthPersistJob = viewModelScope.launch {
+            delay(300)
+            try {
+                c.loraTriggers.saveStrengths(snap)
+                if (seq == strengthWriteSeq) strengthDirty = false
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun flushLoraTriggers() {
+        if (strengthDirty && triggersLoaded) {
+            strengthPersistJob?.cancel()
+            val snapS = loraBoundStrengths
+            val seqS = ++strengthWriteSeq
+            viewModelScope.launch {
+                try {
+                    c.loraTriggers.saveStrengths(snapS)
+                    if (seqS == strengthWriteSeq) strengthDirty = false
+                } catch (_: Exception) {
+                }
+            }
+        }
         if (!triggerDirty) return
         triggerPersistJob?.cancel()
         if (!triggersLoaded) return
@@ -1090,14 +1157,37 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
     fun setLoraStrength(strengthKey: String, raw: String) {
         val filtered = raw.filter { it.isDigit() || it == '.' || it == '-' }.take(20)
         loraStrength = loraStrength + (strengthKey to filtered)
+        val entryKey = strengthKey.substringBefore('|')
+        val field = strengthKey.substringAfter('|', "")
+        val entry = loraEntries.firstOrNull { it.key == entryKey }
+        if (entry != null && filtered.toDoubleOrNull() != null && (entry.strengthFields.isEmpty() || field == entry.strengthFields.first())) {
+            bindLoraStrengthForFile(loraFileOf(entry), filtered)
+        }
         persist()
     }
 
     // ---- LoRA 文件下拉 / 添加槽（r59，设置页模型卡） ----
 
     /** Power 槽 / 无 model spec 的单加载器选文件（下拉或退化输入框）。 */
+    private fun applyBoundStrengthForLoraFile(entry: LoraEntry, file: String) {
+        if (entry.strengthFields.isEmpty() || !isUsableLoraFile(file)) return
+        val bound = loraBoundStrengths[loraTriggerKey(file)]
+        val nextStrength = loraStrength.toMutableMap()
+        for (f in entry.strengthFields) {
+            val value = bound ?: trimNum(entry.strengthDefaults[f] ?: 1.0)
+            nextStrength[loraStrengthKey(entry.key, f)] = value
+        }
+        loraStrength = nextStrength
+    }
+
     fun setLoraFile(key: String, file: String) {
-        loraFile = loraFile + (key to file.take(400))
+        val trimmed = file.take(400)
+        val prev = loraFile[key]
+        loraFile = loraFile + (key to trimmed)
+        if (prev != trimmed) {
+            val entry = loraEntries.firstOrNull { it.key == key }
+            if (entry != null) applyBoundStrengthForLoraFile(entry, trimmed)
+        }
         persist()
     }
 
@@ -2087,6 +2177,14 @@ class CustomModel(app: Application) : AndroidViewModel(app) {
         if (snap != null) {
             try {
                 runBlocking { writeSnapshot(snap) }
+            } catch (_: Exception) {
+            }
+        }
+        strengthPersistJob?.cancel()
+        if (strengthDirty && triggersLoaded) {
+            try {
+                c.loraTriggers.saveStrengthsSync(loraBoundStrengths)
+                strengthDirty = false
             } catch (_: Exception) {
             }
         }

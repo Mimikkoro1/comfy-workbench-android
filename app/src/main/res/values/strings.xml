@@ -752,6 +752,7 @@
     <string name="lora_slot_limit">Up to 16 LoRA slots per loader</string>
     <!-- r68 lora triggers -->
     <string name="lora_trigger_label">Trigger words</string>
+    <string name="lora_trigger_none">No trigger</string>
     <string name="lora_trigger_need_file">Select a LoRA first</string>
     <!-- r66 node cards -->
     <string name="lora_card_after">After %1$s</string>

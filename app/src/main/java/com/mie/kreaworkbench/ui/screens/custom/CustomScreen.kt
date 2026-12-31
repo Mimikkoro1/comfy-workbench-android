@@ -1,6 +1,9 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package com.mie.kreaworkbench.ui.screens.custom
+import com.mie.kreaworkbench.ui.theme.solidSkin
+import com.mie.kreaworkbench.ui.components.CompactMenuField
+import com.mie.kreaworkbench.ui.components.LocalGlassChrome
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -76,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -988,8 +992,66 @@ fun CustomScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (textToImage) {
-                    AdvGachaSettings(vm, s, onAskEnable = { gachaGuide = true })
+                GlassCard(padding = 12.dp) {
+                    val advOn = vm.advEnabled(s.advGacha)
+                    val dividerColor = if (LocalGlassChrome.current) Color(0x22FFFFFF) else scheme.outlineVariant.copy(alpha = 0.5f)
+                    if (textToImage) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.gacha_advanced),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ImmersiveInk,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = advOn,
+                                onCheckedChange = { checked ->
+                                    if (checked && !s.advGachaGuideOff) gachaGuide = true else vm.setAdvGacha(checked)
+                                },
+                                colors = glassSwitchColors(),
+                            )
+                        }
+                        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(0.5.dp).background(dividerColor))
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_live_preview),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ImmersiveInk,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = s.livePreviewEnabled,
+                            onCheckedChange = { vm.setLivePreview(it) },
+                            colors = glassSwitchColors(),
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(0.5.dp).background(dividerColor))
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_home_live_log),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ImmersiveInk,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = s.homeLiveLogEnabled,
+                            onCheckedChange = { vm.setHomeLiveLog(it) },
+                            colors = glassSwitchColors(),
+                        )
+                    }
                 }
                 if (isPile() && negatives.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
@@ -1022,49 +1084,6 @@ fun CustomScreen(
                         }
                     }
                 }
-                // r51：「即时预览」开关从外观页挪到这里（生成页齿轮 → 更多设置），
-                // 默认关、存储键（live_preview）不变，只是换位置。无解释小字（界面文案规矩）。
-                // 与抽屉里其它卡同款节奏：每张卡前各留 12dp，卡间等距。
-                Spacer(Modifier.height(12.dp))
-                GlassCard {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(R.string.settings_live_preview),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ImmersiveInk,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = s.livePreviewEnabled,
-                            onCheckedChange = { vm.setLivePreview(it) },
-                            colors = glassSwitchColors(),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                GlassCard {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(R.string.settings_home_live_log),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ImmersiveInk,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = s.homeLiveLogEnabled,
-                            onCheckedChange = { vm.setHomeLiveLog(it) },
-                            colors = glassSwitchColors(),
-                        )
-                    }
-                }
                 Spacer(Modifier.height(12.dp))
                 val showSizesHere = visibleSizes.isNotEmpty() || builtinSizeSpec != null
                 val sizeTitleRes = if (showSizesHere) R.string.card_size_batch else R.string.card_count
@@ -1075,35 +1094,70 @@ fun CustomScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = ImmersiveInk,
                     )
+                    val useInlineBatch = showSizesHere && vm.resolutionState != null
+                    val batchOptions = remember(gachaOn) { if (gachaOn) listOf(1, 2, 3, 4, 5, 6, 7, 8, 10) else listOf(1, 2, 3, 4, 5, 6, 7, 8) }
+                    val inlineBatchSlot: (@Composable () -> Unit)? = if (useInlineBatch) {
+                        {
+                            val labels = batchOptions.map { pluralStringResource(R.plurals.image_total, it, it) }
+                            val currentLabel = pluralStringResource(R.plurals.image_total, vm.batchSize, vm.batchSize)
+                            CompactMenuField(
+                                value = currentLabel,
+                                options = labels,
+                                modifier = Modifier.fillMaxWidth(),
+                                centered = true,
+                            ) { idx ->
+                                batchOptions.getOrNull(idx)?.let {
+                                    vm.setBatch(it)
+                                    vm.persist()
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    }
                     if (showSizesHere) {
+                        var attachedInline = false
                         visibleSizes.forEach { spec ->
+                            val passInline = if (!attachedInline && useInlineBatch) { attachedInline = true; inlineBatchSlot } else null
                             SpecRow(
                                 vm, spec,
                                 { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                 { sheet = true },
                                 cardTitle = sizeTitleRes,
+                                inlineBatch = passInline,
                             )
                         }
                         builtinSizeSpec?.let { spec ->
+                            val passInline = if (!attachedInline && useInlineBatch) { attachedInline = true; inlineBatchSlot } else null
                             SpecRow(
                                 vm, spec,
                                 { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                 { sheet = true },
                                 cardTitle = sizeTitleRes,
+                                inlineBatch = passInline,
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    if (sizeTitleRes != R.string.card_count) {
-                        Text(stringResource(R.string.card_count), style = MaterialTheme.typography.labelMedium, color = ImmersiveInkMuted)
+                    if (!useInlineBatch) {
+                        Spacer(Modifier.height(8.dp))
+                        if (sizeTitleRes != R.string.card_count) {
+                            Text(stringResource(R.string.card_count), style = MaterialTheme.typography.labelMedium, color = ImmersiveInkMuted)
+                        }
+                        BatchPicker(vm.batchSize, showTen = gachaOn, onChange = { vm.setBatch(it); vm.persist() })
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (overLimit) stringResource(R.string.over_limit, total) else pluralStringResource(R.plurals.image_total, total, total),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (overLimit) GlassDanger else ImmersiveInkMuted,
+                        )
+                    } else if (overLimit) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            stringResource(R.string.over_limit, total),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = GlassDanger,
+                        )
                     }
-                    BatchPicker(vm.batchSize, showTen = gachaOn, onChange = { vm.setBatch(it); vm.persist() })
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (overLimit) stringResource(R.string.over_limit, total) else pluralStringResource(R.plurals.image_total, total, total),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (overLimit) GlassDanger else ImmersiveInkMuted,
-                    )
                 }
                 if (genInts.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
@@ -1691,20 +1745,39 @@ private fun HomeLiveLogTicker(
     ) {
         val shape = RoundedCornerShape(12.dp)
         val display = line ?: FormattedLogLine("ComfyUI ...", LogLineKind.INFO)
-        val textColor = when (display.kind) {
-            LogLineKind.PROGRESS -> Color(0xFF38BDF8)
-            LogLineKind.SUCCESS -> Color(0xFF4ADE80)
-            LogLineKind.WARN -> Color(0xFFFBBF24)
-            LogLineKind.ERROR -> Color(0xFFF87171)
-            LogLineKind.INFO, LogLineKind.NORMAL -> Color(0xFFE5E7EB)
+        val scheme = MaterialTheme.colorScheme
+        val useLightSolid = solidSkin() && scheme.background.luminance() >= 0.5f
+        val tickerBg = when {
+            !solidSkin() -> Color(0xC80B0E14)
+            useLightSolid -> scheme.surfaceContainerLowest.copy(alpha = 0.94f)
+            else -> scheme.surfaceContainerLow.copy(alpha = 0.94f)
+        }
+        val tickerBorder = if (!solidSkin()) Color(0x28FFFFFF) else scheme.outlineVariant.copy(alpha = 0.55f)
+        val dotColor = if (useLightSolid) Color(0xFF15803D) else Color(0xFF4ADE80)
+        val textColor = if (useLightSolid) {
+            when (display.kind) {
+                LogLineKind.PROGRESS -> Color(0xFF0284C7)
+                LogLineKind.SUCCESS -> Color(0xFF15803D)
+                LogLineKind.WARN -> Color(0xFFB45309)
+                LogLineKind.ERROR -> Color(0xFFDC2626)
+                LogLineKind.INFO, LogLineKind.NORMAL -> scheme.onSurface
+            }
+        } else {
+            when (display.kind) {
+                LogLineKind.PROGRESS -> Color(0xFF38BDF8)
+                LogLineKind.SUCCESS -> Color(0xFF4ADE80)
+                LogLineKind.WARN -> Color(0xFFFBBF24)
+                LogLineKind.ERROR -> Color(0xFFF87171)
+                LogLineKind.INFO, LogLineKind.NORMAL -> Color(0xFFE5E7EB)
+            }
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 6.dp)
                 .clip(shape)
-                .background(Color(0xC80B0E14))
-                .border(0.8.dp, Color(0x28FFFFFF), shape)
+                .background(tickerBg)
+                .border(0.8.dp, tickerBorder, shape)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1712,7 +1785,7 @@ private fun HomeLiveLogTicker(
                 modifier = Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF4ADE80)),
+                    .background(dotColor),
             )
             Spacer(Modifier.width(8.dp))
             AnimatedContent(

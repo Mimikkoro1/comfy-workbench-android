@@ -1,6 +1,11 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package com.mie.kreaworkbench.ui.screens.custom
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronUp
 
 import android.content.res.Configuration
 import android.net.Uri
@@ -133,6 +138,7 @@ fun SpecRow(
     allowDraw: Boolean = false,
     /** r62：显示用标题覆盖（「编辑提示词」多框时传「正向提示词」/ 友好标签 /「提示词」）。 */
     titleOverride: String? = null,
+    inlineBatch: (@Composable () -> Unit)? = null,
 ) {
     val key = Specs.key(spec)
     val type = Specs.type(spec)
@@ -154,6 +160,8 @@ fun SpecRow(
         titleOverride != null -> true
         cardTitle == null -> true
         cardTitle == R.string.label_prompt && isMainPrompt -> false
+        cardTitle == R.string.label_seed && type == "int_random" -> false
+        inlineBatch != null -> false
         else -> rawLabel != stringZh(cardTitle)
     }
     val sharedFilter = vm.usesSharedFilter(spec)
@@ -350,9 +358,7 @@ fun SpecRow(
                 }
                 if (loraEntry != null) {
                     Spacer(Modifier.height(6.dp))
-                    LoraStrengthRow(vm, loraEntry, enabled = loraOn)
-                    Spacer(Modifier.height(6.dp))
-                    LoraTriggerRow(vm, vm.loraFileOf(loraEntry))
+                    LoraDetailsCollapsible(vm, loraEntry, enabled = loraOn)
                 }
             }
             "int" -> {
@@ -370,28 +376,73 @@ fun SpecRow(
                 // 随机=只读（长按可全选复制），生成完由 CustomModel 回填实际提交的种子；
                 // 固定=锁定当前显示值，允许手动编辑
                 val random = vm.randomOn[key] ?: Specs.randomDefault(spec)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
+                val seedFieldShape = RoundedCornerShape(12.dp)
+                val seedFill = if (glassy) Color.White.copy(alpha = 0.12f) else null
+                val seedStroke = if (glassy) Color.White.copy(alpha = 0.50f) else null
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CompactTextField(
                         value = vm.textValues[key].orEmpty(),
                         onValueChange = { if (!random) vm.setIntText(key, it) },
                         readOnly = random,
-                        singleLine = true,
                         modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = labelInk),
-                        colors = if (LocalGlassChrome.current) glassTextFieldColors() else OutlinedTextFieldDefaults.colors(),
+                        keyboardType = KeyboardType.Number,
+                        fillOverride = seedFill,
+                        strokeOverride = seedStroke,
+                        centered = true,
                     )
-                    FilterChip(
+                    @Composable
+                    fun SeedModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
+                        val btnBg = when {
+                            glassy && selected -> Color.White.copy(alpha = 0.28f)
+                            glassy -> Color.White.copy(alpha = 0.08f)
+                            selected -> scheme.primaryContainer
+                            else -> scheme.surfaceBright
+                        }
+                        val btnBorder = when {
+                            glassy && selected -> Color.White.copy(alpha = 0.72f)
+                            glassy -> Color.White.copy(alpha = 0.42f)
+                            selected -> scheme.primary
+                            else -> scheme.outlineVariant.copy(alpha = 0.5f)
+                        }
+                        val btnInk = when {
+                            glassy && selected -> Color.White
+                            glassy -> ImmersiveInkMuted
+                            selected -> scheme.onPrimaryContainer
+                            else -> scheme.onSurfaceVariant
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(seedFieldShape)
+                                .background(btnBg)
+                                .border(1.dp, btnBorder, seedFieldShape)
+                                .clickable(onClick = onClick)
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = btnInk,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    SeedModeButton(
+                        label = stringResource(R.string.label_random),
                         selected = random,
                         onClick = { if (!random) { vm.setRandom(key, true); vm.persist() } },
-                        label = { Text(stringResource(R.string.label_random)) },
-                        colors = specChipColors(),
                     )
-                    FilterChip(
+                    SeedModeButton(
+                        label = stringResource(R.string.label_fixed),
                         selected = !random,
                         onClick = { if (random) { vm.setRandom(key, false); vm.persist() } },
-                        label = { Text(stringResource(R.string.label_fixed)) },
-                        colors = specChipColors(),
                     )
                 }
             }
@@ -432,7 +483,7 @@ fun SpecRow(
                 } else {
                     // r63：图片尺寸改为 ComfyUI 官方 ResolutionSelector 同款（比例 + 百万像素 + 对齐倍数），
                     // 保留「自定义」精确宽高入口；不再使用写死预设下拉。
-                    ResolutionSelectorRow(vm, spec)
+                    ResolutionSelectorRow(vm, spec, inlineBatch = inlineBatch)
                 }
             }
             "file:image" -> {
@@ -617,6 +668,65 @@ private fun strengthLabelRes(field: String, single: Boolean): Int = when {
  * 单加载器文件字段是连线时保持只读「（连线输入）」，不给下拉（连线不能覆盖）。
  */
 @Composable
+private fun LoraDetailsCollapsible(vm: CustomModel, entry: LoraEntry, enabled: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val glassy = LocalGlassChrome.current
+    val metaInk = if (glassy) ImmersiveInkMuted else scheme.onSurfaceVariant
+    var detailsOpen by remember(entry.key) { mutableStateOf(false) }
+    val curFile = vm.loraFileOf(entry)
+    val strengthSummary = entry.strengthFields
+        .mapNotNull { f -> vm.loraStrength[loraStrengthKey(entry.key, f)]?.takeIf { it.isNotBlank() } }
+        .joinToString("/")
+        .ifBlank { "1.0" }
+    val triggerSummary = if (isUsableLoraFile(curFile)) vm.loraTriggerForFile(curFile) else ""
+    val strengthLabel = stringResource(R.string.lora_strength)
+    val triggerLabel = stringResource(R.string.lora_trigger_label)
+    val triggerNone = stringResource(R.string.lora_trigger_none)
+    val summaryText = if (triggerSummary.isNotBlank()) {
+        "$strengthLabel $strengthSummary · $triggerLabel：$triggerSummary"
+    } else {
+        "$strengthLabel $strengthSummary · $triggerNone"
+    }
+    val stripShape = RoundedCornerShape(10.dp)
+    val stripBg = if (glassy) Color(0x18FFFFFF) else scheme.surfaceContainerHighest.copy(alpha = 0.55f)
+    val stripBorder = if (glassy) Color(0x28FFFFFF) else scheme.outlineVariant.copy(alpha = 0.5f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier else Modifier.alpha(0.55f))
+            .clip(stripShape)
+            .background(stripBg)
+            .border(0.6.dp, stripBorder, stripShape)
+            .clickable { detailsOpen = !detailsOpen }
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = summaryText,
+            fontSize = 12.sp,
+            color = metaInk,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            imageVector = if (detailsOpen) Lucide.ChevronUp else Lucide.ChevronDown,
+            contentDescription = null,
+            tint = metaInk,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+    AnimatedVisibility(visible = detailsOpen) {
+        Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+            LoraStrengthRow(vm, entry, enabled = enabled)
+            Spacer(Modifier.height(6.dp))
+            LoraTriggerRow(vm, curFile)
+        }
+    }
+}
+
+@Composable
 fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
     val scheme = MaterialTheme.colorScheme
     val glassy = LocalGlassChrome.current
@@ -636,7 +746,7 @@ fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
     }
     // 单加载器且工作流里文件是连线（fileName 空）→ 只读；Power 槽与有文件名的单加载器 → 下拉
     val fileEditable = entry.slot != null || entry.fileName.isNotBlank()
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text(title, style = MaterialTheme.typography.labelLarge, color = labelInk)
             Spacer(Modifier.weight(1f))
@@ -647,15 +757,12 @@ fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
                 colors = specSwitchColors(),
             )
         }
-        Spacer(Modifier.height(2.dp))
         if (fileEditable) {
             val value = vm.loraFile[entry.key].orEmpty()
             val choices = vm.loraChoices
             val found = value.isNotBlank() && value in choices
-            // 关闭时下拉整体变淡（对齐 model 行），仍可操作
             val dimMod = if (on) Modifier else Modifier.alpha(0.5f)
             if (choices.isEmpty()) {
-                // 选项没拉到：可编辑输入框，已填的值原样保留
                 CompactTextField(
                     value = value,
                     onValueChange = {
@@ -673,7 +780,6 @@ fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
                     )
                 }
             } else {
-                // 空值显示「请选择」；有值但不在本机列表才显示「本机未找到」（整段标红）
                 val please = stringResource(R.string.please_select)
                 val placeholder = if (value.isBlank()) please else stringResource(R.string.model_missing, value)
                 val labels = if (found) choices else listOf(placeholder) + choices
@@ -686,7 +792,6 @@ fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
                     val chosen = if (found) {
                         choices.getOrNull(i)
                     } else {
-                        // 第 0 项是占位（请选择/本机未找到），不选
                         if (i == 0) null else choices.getOrNull(i - 1)
                     }
                     chosen?.let {
@@ -699,9 +804,7 @@ fun LoraToggleRow(vm: CustomModel, entry: LoraEntry) {
             Text("$linked · ${entry.nodeTitle}", fontSize = 11.sp, color = metaInk)
         }
         Spacer(Modifier.height(6.dp))
-        LoraStrengthRow(vm, entry, enabled = on)
-        Spacer(Modifier.height(6.dp))
-        LoraTriggerRow(vm, vm.loraFileOf(entry))
+        LoraDetailsCollapsible(vm, entry, enabled = on)
         if (added) {
             TextButton(onClick = { vm.removeLoraSlot(entry.key) }) {
                 Text(stringResource(R.string.lora_remove))
@@ -738,7 +841,7 @@ private fun resolutionAspectDisplayLabel(label: String): String {
  * 用户改任意一项就切回选择器状态。宽高只在本地算，不往工作流插节点。
  */
 @Composable
-private fun ResolutionSelectorRow(vm: CustomModel, spec: JSONObject) {
+private fun ResolutionSelectorRow(vm: CustomModel, spec: JSONObject, inlineBatch: (@Composable () -> Unit)? = null) {
     val scheme = MaterialTheme.colorScheme
     val glassy = LocalGlassChrome.current
     val labelInk = if (glassy) ImmersiveInk else scheme.onSurface
@@ -781,21 +884,37 @@ private fun ResolutionSelectorRow(vm: CustomModel, spec: JSONObject) {
         if (!mulFocused) vm.resolutionState?.let { mulText = it.multiple.toString() }
     }
 
-    Text(stringResource(R.string.res_aspect_ratio), style = MaterialTheme.typography.labelMedium, color = metaInk)
-    Spacer(Modifier.height(4.dp))
-    CompactMenuField(
-        value = resolutionAspectDisplayLabel(state.aspect),
-        options = displayLabels,
-        modifier = Modifier.fillMaxWidth(),
-    ) { i ->
-        labels.getOrNull(i)?.let { vm.setResolutionAspect(it) }
-    }
-    Spacer(Modifier.height(8.dp))
+    val unifiedFill = if (glassy) Color.White.copy(alpha = 0.12f) else null
+    val unifiedStroke = if (glassy) Color.White.copy(alpha = 0.50f) else null
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1.55f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                stringResource(R.string.res_aspect_ratio),
+                style = MaterialTheme.typography.labelMedium,
+                color = metaInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            CompactMenuField(
+                value = resolutionAspectDisplayLabel(state.aspect),
+                options = displayLabels,
+                modifier = Modifier.fillMaxWidth(),
+                centered = true,
+            ) { i ->
+                labels.getOrNull(i)?.let { vm.setResolutionAspect(it) }
+            }
+        }
+        Column(
+            modifier = Modifier.weight(0.75f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 stringResource(R.string.res_megapixels),
                 style = MaterialTheme.typography.labelMedium,
@@ -814,9 +933,15 @@ private fun ResolutionSelectorRow(vm: CustomModel, spec: JSONObject) {
                 },
                 modifier = Modifier.fillMaxWidth().onFocusChanged { mpFocused = it.isFocused },
                 keyboardType = KeyboardType.Decimal,
+                fillOverride = unifiedFill,
+                strokeOverride = unifiedStroke,
+                centered = true,
             )
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(0.75f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 stringResource(R.string.res_multiple),
                 style = MaterialTheme.typography.labelMedium,
@@ -835,6 +960,9 @@ private fun ResolutionSelectorRow(vm: CustomModel, spec: JSONObject) {
                 },
                 modifier = Modifier.fillMaxWidth().onFocusChanged { mulFocused = it.isFocused },
                 keyboardType = KeyboardType.Number,
+                fillOverride = unifiedFill,
+                strokeOverride = unifiedStroke,
+                centered = true,
             )
         }
     }
@@ -872,45 +1000,47 @@ private fun ResolutionSelectorRow(vm: CustomModel, spec: JSONObject) {
         }
     }
     Spacer(Modifier.height(8.dp))
+    val dimBoxShape = RoundedCornerShape(12.dp)
+    val dimBoxFill = if (glassy) Color.White.copy(alpha = 0.12f) else scheme.surfaceBright
+    val dimBoxBorder = if (glassy) Color.White.copy(alpha = 0.50f) else scheme.outlineVariant.copy(alpha = 0.5f)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (outSize != null) {
-            Text(
-                stringResource(R.string.res_output, outSize.first, outSize.second),
-                style = MaterialTheme.typography.labelLarge,
-                color = labelInk,
-                modifier = Modifier.weight(1f),
-            )
-        } else {
-            Spacer(Modifier.weight(1f))
-        }
-        OutlinedButton(
-            onClick = {
-                if (!expanded && customW.isBlank() && customH.isBlank()) {
-                    val parts = sel?.split("x", "X", "×")
-                    if (parts != null && parts.size == 2) {
-                        customW = parts[0]
-                        customH = parts[1]
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(40.dp)
+                .clip(dimBoxShape)
+                .background(dimBoxFill)
+                .border(1.dp, dimBoxBorder, dimBoxShape)
+                .clickable {
+                    if (!expanded && customW.isBlank() && customH.isBlank()) {
+                        val parts = sel?.split("x", "X", "×")
+                        if (parts != null && parts.size == 2) {
+                            customW = parts[0]
+                            customH = parts[1]
+                        }
                     }
+                    expanded = !expanded
                 }
-                expanded = !expanded
-            },
-            modifier = Modifier.height(40.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = if (glassy) {
-                ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = ImmersiveInk,
-                )
-            } else {
-                ButtonDefaults.outlinedButtonColors()
-            },
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(stringResource(R.string.label_custom), style = MaterialTheme.typography.labelMedium, color = labelInk, maxLines = 1)
+            Text(
+                text = if (outSize != null) "${outSize.first} × ${outSize.second}" else stringResource(R.string.label_custom),
+                style = MaterialTheme.typography.labelMedium,
+                color = labelInk,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (inlineBatch != null) {
+            Box(modifier = Modifier.weight(1f)) {
+                inlineBatch()
+            }
         }
     }
     AnimatedVisibility(visible = expanded) {

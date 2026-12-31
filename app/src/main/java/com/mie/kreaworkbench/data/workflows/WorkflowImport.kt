@@ -154,16 +154,18 @@ object Specs {
         }
     }
 
-    /** 自定义宽高的夹紧范围：min/max_width/height，缺省 256..2560。 */
+    /** 自定义宽高的夹紧范围：min/max_width/height，缺省 256..8192（旧存档 2560 上限同步放宽到 8192，满足 16MP 直出）。 */
     fun widthRange(o: JSONObject): IntRange {
         val lo = (if (o.has("min_width")) o.optInt("min_width", 256) else o.optInt("min", 256)).coerceAtLeast(16)
-        val hi = (if (o.has("max_width")) o.optInt("max_width", 2560) else o.optInt("max", 2560))
+        val rawHi = (if (o.has("max_width")) o.optInt("max_width", 8192) else o.optInt("max", 8192))
+        val hi = if (rawHi == 2560) 8192 else rawHi
         return lo..hi.coerceAtLeast(lo)
     }
 
     fun heightRange(o: JSONObject): IntRange {
         val lo = (if (o.has("min_height")) o.optInt("min_height", 256) else o.optInt("min", 256)).coerceAtLeast(16)
-        val hi = (if (o.has("max_height")) o.optInt("max_height", 2560) else o.optInt("max", 2560))
+        val rawHi = (if (o.has("max_height")) o.optInt("max_height", 8192) else o.optInt("max", 8192))
+        val hi = if (rawHi == 2560) 8192 else rawHi
         return lo..hi.coerceAtLeast(lo)
     }
 

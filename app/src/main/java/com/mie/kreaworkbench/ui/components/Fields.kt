@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Check
@@ -109,6 +110,7 @@ fun CompactMenuField(
     // 只影响收起态的值文字，展开菜单里的各项颜色不动。
     // 注意：不能放到参数表末尾——现有调用点全是尾随 lambda 写法，尾随 lambda 永远绑最后一个参数。
     valueColor: Color? = null,
+    centered: Boolean = false,
     onPick: (Int) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -138,21 +140,42 @@ fun CompactMenuField(
             .padding(horizontal = if (pile) 0.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            value,
-            style = MaterialTheme.typography.labelMedium,
-            color = valueColor ?: if (pile) pileColors().ink else if (glassy) ImmersiveInk else scheme.onSurface,
-            fontWeight = if (pile) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            Lucide.ChevronDown,
-            null,
-            tint = if (pile) pileColors().ink else if (glassy) ImmersiveInkMuted else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
+        if (centered) {
+            Box(Modifier.fillMaxWidth()) {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = valueColor ?: if (pile) pileColors().ink else if (glassy) ImmersiveInk else scheme.onSurface,
+                    fontWeight = if (pile) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 20.dp),
+                )
+                Icon(
+                    Lucide.ChevronDown,
+                    null,
+                    tint = if (pile) pileColors().ink else if (glassy) ImmersiveInkMuted else scheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterEnd).size(18.dp),
+                )
+            }
+        } else {
+            Text(
+                value,
+                style = MaterialTheme.typography.labelMedium,
+                color = valueColor ?: if (pile) pileColors().ink else if (glassy) ImmersiveInk else scheme.onSurface,
+                fontWeight = if (pile) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                Lucide.ChevronDown,
+                null,
+                tint = if (pile) pileColors().ink else if (glassy) ImmersiveInkMuted else scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
     if (open) {
         ChoiceSheet(stringResource(R.string.action_choose), options, options.indexOf(value), onDismiss = { open = false }) { index ->
@@ -268,7 +291,11 @@ fun CompactTextField(
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
     enabled: Boolean = true,
+    readOnly: Boolean = false,
     placeholder: String = "",
+    fillOverride: Color? = null,
+    strokeOverride: Color? = null,
+    centered: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val glass = LocalGlassChrome.current
@@ -281,7 +308,7 @@ fun CompactTextField(
         else -> scheme.onSurface
     }
     val cursor = if (glass) Color.White else if (pile) pileColors().ink else scheme.primary
-    val fill = when {
+    val fill = fillOverride ?: when {
         pile -> pileColors().glaze
         glass && !enabled -> Color.White.copy(alpha = 0.04f)
         glass -> Color.White.copy(alpha = 0.08f)
@@ -289,8 +316,9 @@ fun CompactTextField(
     }
     val stroke = when {
         pile -> Color.Transparent
+        glass && focused -> Color.White.copy(alpha = 0.80f)
+        strokeOverride != null -> strokeOverride
         glass && !enabled -> Color.White.copy(alpha = 0.12f)
-        glass && focused -> Color.White.copy(alpha = 0.70f)
         glass -> ImmersiveHairline
         focused -> scheme.primary
         else -> scheme.outlineVariant.copy(alpha = 0.5f)
@@ -299,8 +327,12 @@ fun CompactTextField(
         value = value,
         onValueChange = onValueChange,
         enabled = enabled,
+        readOnly = readOnly,
         singleLine = true,
-        textStyle = MaterialTheme.typography.labelMedium.copy(color = textColor),
+        textStyle = MaterialTheme.typography.labelMedium.copy(
+            color = textColor,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+        ),
         cursorBrush = SolidColor(cursor),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         modifier = modifier.height(40.dp).onFocusChanged { focused = it.isFocused },
@@ -312,7 +344,7 @@ fun CompactTextField(
                     .background(fill)
                     .then(if (pile) Modifier else Modifier.border(1.dp, stroke, shape))
                     .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
             ) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) {
                     Text(

@@ -752,6 +752,7 @@
     <string name="lora_slot_limit">每个加载器最多 16 个 LoRA 槽</string>
     <!-- r68 lora triggers -->
     <string name="lora_trigger_label">触发词</string>
+    <string name="lora_trigger_none">无触发词</string>
     <string name="lora_trigger_need_file">先选 LoRA</string>
     <!-- r66 node cards -->
     <string name="lora_card_after">接在 %1$s 之后</string>
