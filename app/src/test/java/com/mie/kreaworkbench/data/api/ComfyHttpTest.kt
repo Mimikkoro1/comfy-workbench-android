@@ -78,4 +78,16 @@ class ComfyHttpTest {
         assertFalse(ws.startsWith("/api"))
         assertFalse(ws.contains("/api/ws"))
     }
+
+    @Test
+    fun internalLogRoutesStayWithoutApiPrefix() {
+        assertEquals("/internal/logs/raw", comfyInternalPath("/internal/logs/raw"))
+        assertEquals("/internal/logs/subscribe", comfyInternalPath("/internal/logs/subscribe"))
+        assertEquals("/internal/logs/raw", comfyInternalPath("internal/logs/raw"))
+        assertEquals("/internal/logs/raw", comfyInternalPath("/api/internal/logs/raw"))
+        assertFalse(comfyInternalPath("/internal/logs/raw").startsWith("/api"))
+        assertFalse(comfyInternalPath("/internal/logs/subscribe").contains("/api/internal"))
+        // 普通 HTTP 仍走 /api；内部日志路径绝不能被 comfyApiPath 误用后还当正确结果。
+        assertEquals("/api/internal/logs/raw", comfyApiPath("/internal/logs/raw"))
+    }
 }

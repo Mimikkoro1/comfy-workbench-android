@@ -43,6 +43,9 @@ sealed interface Overlay {
 
     /** 设置页「反馈与建议」二级页（r43，入口在设置首页「关于」上面）。 */
     data object SettingsFeedback : Overlay
+
+    /** 设置页「实时日志」二级页（r76）。 */
+    data object SettingsLiveLogs : Overlay
 }
 
 class NavModel(app: Application) : AndroidViewModel(app) {

@@ -151,6 +151,14 @@
     <string name="gacha_latency">%1$d ms latency</string>
     <string name="ping_timeout">Connection test timed out (65s). Try again.</string>
     <string name="about_unreleased">Unreleased</string>
+    <string name="settings_live_logs">Live logs</string>
+    <string name="live_logs_listen">Listen</string>
+    <string name="live_logs_idle">Not listening</string>
+    <string name="live_logs_auto">Watching this job</string>
+    <string name="live_logs_manual">Listening</string>
+    <string name="live_logs_done">This run ended</string>
+    <string name="live_logs_unsupported">Not supported</string>
+    <string name="live_logs_empty">No logs yet</string>
     <string name="settings_feedback">Feedback &amp; suggestions</string>
     <string name="settings_feedback_sub">GitHub · Gitee · Copy diagnostics</string>
     <string name="about_feedback_github">Send feedback on GitHub</string>

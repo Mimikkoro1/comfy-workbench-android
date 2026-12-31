@@ -151,6 +151,14 @@
     <string name="gacha_latency">延迟 %1$d ms</string>
     <string name="ping_timeout">连接测试超时（65 秒），请稍后重试</string>
     <string name="about_unreleased">待发布</string>
+    <string name="settings_live_logs">实时日志</string>
+    <string name="live_logs_listen">监听</string>
+    <string name="live_logs_idle">未监听</string>
+    <string name="live_logs_auto">本机任务自动监听中</string>
+    <string name="live_logs_manual">手动监听中</string>
+    <string name="live_logs_done">本轮已结束</string>
+    <string name="live_logs_unsupported">当前版本不支持</string>
+    <string name="live_logs_empty">暂无日志</string>
     <string name="settings_feedback">反馈与建议</string>
     <string name="settings_feedback_sub">GitHub · Gitee · 复制诊断信息</string>
     <string name="about_feedback_github">反馈到 GitHub</string>

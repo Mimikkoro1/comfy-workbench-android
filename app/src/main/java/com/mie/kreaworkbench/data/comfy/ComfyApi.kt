@@ -17,6 +17,7 @@ import com.mie.kreaworkbench.data.api.callBodyText
 import com.mie.kreaworkbench.data.api.callJson
 import com.mie.kreaworkbench.data.api.classifyConnectionError
 import com.mie.kreaworkbench.data.api.comfyApiPath
+import com.mie.kreaworkbench.data.api.comfyInternalPath
 import com.mie.kreaworkbench.data.api.comfyTouchesQueue
 import com.mie.kreaworkbench.data.api.comfyWsPath
 import com.mie.kreaworkbench.data.api.imageUrl
@@ -113,6 +114,47 @@ class ComfyApi(
         // r75：统一走 /api 前缀；调用方仍可传 /queue 这类裸路径，这里补前缀且不会拼成 /api/api/。
         val apiPath = comfyApiPath(path)
         return http.callJson({ Request.Builder().url(b + apiPath).get().build() }, idempotent = true, attempts = attempts)
+    }
+
+    /** r76：给日志监听复用同一条 /ws（与提交 client_id 相同）。 */
+    internal fun progressHub(): ComfyProgress = progress
+
+    /**
+     * GET `/internal/logs/raw`。内部路由，禁止走 [comfyApiPath]。
+     * 旧版 ComfyUI 没有该接口时抛 [ApiException]（常见 404），由调用方温和处理。
+     */
+    suspend fun fetchRawLogs(): JSONObject {
+        val b = settings.baseUrl()
+        val path = comfyInternalPath("/internal/logs/raw")
+        return http.callJson(
+            { Request.Builder().url(b + path).get().build() },
+            idempotent = true,
+            attempts = 2,
+        )
+    }
+
+    /**
+     * PATCH `/internal/logs/subscribe`。内部路由，禁止走 [comfyApiPath]。
+     * 成功时响应体可能为空，[callJson] 会收成空 JSONObject。
+     */
+    suspend fun subscribeLogs(clientId: String, enabled: Boolean) {
+        val b = settings.baseUrl()
+        val path = comfyInternalPath("/internal/logs/subscribe")
+        val body = JSONObject().put("clientId", clientId).put("enabled", enabled)
+        http.callJson(
+            { Request.Builder().url(b + path).patch(jsonBody(body)).build() },
+            idempotent = true,
+            attempts = 2,
+        )
+    }
+
+    /** 队列剩余条数（running + pending）。给手动监听判断「这一轮是否跑完」作兜底。 */
+    suspend fun queueRemaining(): Int? = try {
+        queueRemainingFromQueueJson(get("/queue", attempts = 1))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     private suspend fun post(path: String, body: JSONObject, idempotent: Boolean): JSONObject {

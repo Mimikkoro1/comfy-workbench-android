@@ -11,6 +11,7 @@ import com.mie.kreaworkbench.data.api.RequestAuth
 import com.mie.kreaworkbench.data.api.Transfer
 import com.mie.kreaworkbench.data.api.fileClient
 import com.mie.kreaworkbench.data.comfy.ComfyApi
+import com.mie.kreaworkbench.data.comfy.ComfyLogMonitor
 import com.mie.kreaworkbench.data.gacha.AdvGachaClient
 import com.mie.kreaworkbench.data.db.GalleryDb
 import com.mie.kreaworkbench.data.library.PromptLibraryRepo
@@ -57,6 +58,7 @@ class KreaApp : Application(), ImageLoaderFactory {
         ensureNotifyChannels(this)
         container.engine.watchNetwork()
         container.auth.start()
+        container.logs.start()
         scheduleResumeWork(this)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
@@ -111,6 +113,7 @@ class AppContainer(context: Context) {
     val transfer = Transfer(settings, auth.interceptor)
     val cache = CacheManager(app, db, settings)
     val engine = GenerationEngine(app, db, api, transfer, settings, cache)
+    val logs = ComfyLogMonitor(api, settings, engine)
 }
 
 fun startGenerationService(context: Context) {

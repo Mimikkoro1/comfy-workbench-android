@@ -109,6 +109,7 @@ import com.mie.kreaworkbench.ui.screens.settings.AppearancePage
 import com.mie.kreaworkbench.ui.screens.settings.BackgroundPage
 import com.mie.kreaworkbench.ui.screens.settings.ConnectionPage
 import com.mie.kreaworkbench.ui.screens.settings.FeedbackPage
+import com.mie.kreaworkbench.ui.screens.settings.LiveLogsPage
 import com.mie.kreaworkbench.ui.screens.settings.SettingsHome
 import com.mie.kreaworkbench.ui.screens.viewer.ViewerScreen
 import android.net.Uri
@@ -170,6 +171,10 @@ private sealed interface Scene {
         override val depth = 1
     }
 
+    data object SettingsLiveLogs : Scene {
+        override val depth = 1
+    }
+
     /** r36：全新安装引导页。depth = 0（与主界面平级，从它 push 设置子页走正常滑入）。 */
     data object Onboarding : Scene {
         override val depth = 0
@@ -188,6 +193,7 @@ private fun sceneOf(stack: List<Overlay>): Scene = when (val top = stack.lastOrN
     Overlay.SettingsBackground -> Scene.SettingsBackground
     Overlay.SettingsAppearance -> Scene.SettingsAppearance
     Overlay.SettingsFeedback -> Scene.SettingsFeedback
+    Overlay.SettingsLiveLogs -> Scene.SettingsLiveLogs
     Overlay.Onboarding -> Scene.Onboarding
 }
 
@@ -235,7 +241,7 @@ fun AppNav(nav: NavModel) {
     val showRootBackdrop = when (scene) {
         Scene.Home, Scene.Gallery, is Scene.Viewer,
         Scene.About, Scene.SettingsConnection, Scene.SettingsBackground, Scene.SettingsAppearance,
-        Scene.SettingsFeedback,
+        Scene.SettingsFeedback, Scene.SettingsLiveLogs,
         -> !pile || scene is Scene.Viewer
         else -> false
     }
@@ -559,6 +565,7 @@ private fun SceneBody(scene: Scene, nav: NavModel, holder: SaveableStateHolder, 
         Scene.SettingsBackground -> BackgroundPage(onBack = { nav.pop() })
         Scene.SettingsAppearance -> AppearancePage(onBack = { nav.pop() })
         Scene.SettingsFeedback -> FeedbackPage(onBack = { nav.pop() })
+        Scene.SettingsLiveLogs -> LiveLogsPage(onBack = { nav.pop() })
         Scene.Onboarding -> {
             // r36.1：步骤完成判定从 settings 读，①=地址已配、②=工作流已选
             val serverReady by nav.serverReady.collectAsState()
